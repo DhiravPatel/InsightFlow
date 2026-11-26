@@ -1,0 +1,45 @@
+# Reviewed licence overrides for `insightflow doctor --licences` (ADR-009).
+#
+# An override is used ONLY when the installed metadata cannot be classified or the locked
+# version is not installed in the checking environment. It can never turn a metadata verdict
+# of "denied" into "allowed". Every entry names what was reviewed. Entries marked
+# NEEDS-HUMAN-SIGNOFF are listed in docs/PROGRESS.md.
+
+[[override]]
+name = "sqlite-vec"
+licence = "MIT OR Apache-2.0"
+reason = "metadata free text 'MIT License, Apache License, Version 2.0' (dual licence); wheel ships no licence file"
+reviewed = "2026-11-26"
+
+[[override]]
+name = "pypdfium2"
+licence = "Apache-2.0 OR BSD-3-Clause"
+reason = "metadata 'BSD-3-Clause, Apache-2.0, dependency licenses'; dist-info LICENSES/ = Apache-2.0, BSD-3-Clause, CC-BY-4.0 (docs/data); BUILD_LICENSES/ for bundled PDFium deps are permissive, except musl wheels which bundle libgcc/libstdc++ under GPL-3.0 WITH GCC-exception-3.1 (runtime exception permits embedding). NEEDS-HUMAN-SIGNOFF. Only pulled by the optional [docs] extra via pdfplumber."
+reviewed = "2026-11-26"
+
+[[override]]
+name = "llama-cpp-python"
+licence = "MIT"
+reason = "sdist PKG-INFO 'License: MIT' and LICENSE.md (MIT, (c) 2023 Andrei Betlen) read from uv cache; not installed in CI because it is an sdist needing a C++ build"
+reviewed = "2026-11-26"
+
+[[override]]
+name = "colorama"
+licence = "BSD-3-Clause"
+reason = "Windows-only transitive dependency (pytest/click markers), never installed on macOS/Linux CI; upstream LICENSE.txt is BSD-3-Clause. NEEDS-HUMAN-SIGNOFF (not verified from metadata in this environment)."
+reviewed = "2026-11-26"
+
+# Python-version lock forks: uv.lock pins numpy/scipy differently for Python 3.11 and >=3.12, so
+# one environment never has both. Metadata always wins where the version is installed; the CI
+# licence job runs on 3.11 AND 3.13 so each fork is verified from metadata in one of the runs.
+[[override]]
+name = "numpy"
+licence = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+reason = "lock fork; installed numpy 2.5.5 License-Expression is this expression; the 2.4.6 fork is metadata-verified by the Python 3.11 CI licence job"
+reviewed = "2026-11-26"
+
+[[override]]
+name = "scipy"
+licence = "BSD-3-Clause"
+reason = "lock fork; installed scipy 1.18.1 classifier 'BSD License' with BSD-3-Clause LICENSE.txt; the 1.17.1 fork is metadata-verified by the Python 3.11 CI licence job"
+reviewed = "2026-11-26"

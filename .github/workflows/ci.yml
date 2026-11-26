@@ -1,0 +1,89 @@
+# CI on free public-repository runners (ZC-05). Jobs: lint, types, tests, network-denied,
+# licences. The network-denied job blocks outbound traffic at the OS level with a Linux
+# network namespace (scripts/run-offline.sh, ADR-010) after dependencies are installed.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UV_FROZEN: "1"
+  SYNC_ARGS: "--all-extras --no-install-package llama-cpp-python"
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --group dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  types:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --group dev
+      - run: uv run mypy
+
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        python: ["3.11", "3.13"]
+        include:
+          - os: macos-14
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync $SYNC_ARGS
+      - run: uv run pytest -q
+
+  network-denied:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      # Dependencies are installed while the network is still available ...
+      - run: uv sync $SYNC_ARGS
+      # ... then the whole suite runs inside a network namespace that only has loopback.
+      - name: Prove the block (negative control)
+        run: |
+          scripts/run-offline.sh sh -c 'if curl -sS --max-time 5 https://pypi.org >/dev/null; then echo "network reachable inside block" >&2; exit 1; else echo "outbound blocked as expected"; fi'
+      - name: Full test suite with outbound network blocked
+        run: scripts/run-offline.sh .venv/bin/python -m pytest -q -rs
+      - name: doctor --zero-cost with outbound network blocked
+        run: scripts/run-offline.sh .venv/bin/insightflow doctor --zero-cost --output zero-cost-attestation.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zero-cost-attestation
+          path: zero-cost-attestation.json
+
+  licences:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both Python lines: uv.lock forks numpy/scipy by Python version (ADR-009).
+        python: ["3.11", "3.13"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync $SYNC_ARGS
+      - run: uv run insightflow doctor --licences

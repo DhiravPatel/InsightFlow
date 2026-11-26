@@ -1,0 +1,10 @@
+{
+  "name": "insightflow-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.33.2",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test"
+  }
+}

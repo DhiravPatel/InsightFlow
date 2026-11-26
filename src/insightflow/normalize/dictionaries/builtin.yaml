@@ -1,0 +1,89 @@
+# Built-in normalizer dictionary (LG-02). Precedence: tenant > pack > built-in (IF-SYS-101-V01).
+# `replacements` rewrite whole words/phrases to canonical English before understanding.
+# Negation words are never replaced or removed (IF-SYS-101-V02, ACC-M24).
+version: 1
+replacements:
+  kitna: how much
+  kitni: how much
+  kitne: how many
+  kitna hua: how much
+  sabse zyada: top
+  sabse jyada: top
+  sabse zyaada: top
+  best selling: top
+  sabse kam: bottom
+  kyun: why
+  kyu: why
+  kyon: why
+  kis wajah se: why
+  har: per
+  wala: ""
+  wali: ""
+  wale: ""
+  ghata: drop
+  gira: drop
+  kam hua: drop
+  badha: increase
+  badhi: increase
+  se zyada: more than
+  se jyada: more than
+  se kam: less than
+  ke against: vs
+  ke mukable: vs
+  ke muqable: vs
+  pichle se: vs previous
+  compared to: vs
+  versus: vs
+  kaisa chal raha hai: how are we doing
+  kaise chal raha hai: how are we doing
+  din ba din: daily trend
+  mahine dar mahine: monthly trend
+  ab tak: so far
+  target poora hoga: on track
+  data kab ka hai: how fresh
+negations: [not, no, without, except, excluding, exclude, excludes, bina, nahi, nahin, mat, siwa, siwaay, chhodkar, other than]
+devanagari:
+  आज: aaj
+  कल: kal
+  परसों: parso
+  कितना: kitna
+  कितनी: kitni
+  कितने: kitne
+  बिक्री: bikri
+  बिकरी: bikri
+  सबसे: sabse
+  ज़्यादा: zyada
+  ज्यादा: zyada
+  कम: kam
+  क्यों: kyun
+  पिछले: pichle
+  महीने: mahine
+  हफ्ते: hafte
+  साल: saal
+  इस: is
+  का: ka
+  की: ki
+  के: ke
+  में: mein
+  नहीं: nahi
+  बिना: bina
+  दुकान: dukaan
+  ऑर्डर: order
+  हुआ: hua
+  हुई: hui
+  थी: thi
+  था: tha
+  थे: the
+  है: hai
+  हैं: hain
+  कौन: kaun
+  कौनसा: kaunsa
+  सा: sa
+  वाला: wala
+  वाली: wali
+  वाले: wale
+  से: se
+  और: aur
+  क्या: kya
+  कुल: total
+  आउटलेट: outlet
