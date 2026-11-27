@@ -1,0 +1,273 @@
+# Finance and Accounting pack (XVI.FIN) - semantic model template. Drafts until approved.
+# P&L metrics read posted GL lines by account type; balances are point-in-time states of
+# open AR/AP documents and the running sum of signed bank transactions (snapshots).
+semantic_model: {id: pack_fin, version: 1}
+entities:
+  - {id: journals, table: journals, key: journal_id}
+  - {id: gl_entries, table: gl_entries, key: entry_id, grain: one row per GL line}
+  - {id: accounts_chart, table: accounts_chart, key: account_id}
+  - {id: cost_centers, table: cost_centers, key: cost_center_id}
+  - {id: legal_entities, table: legal_entities, key: entity_id}
+  - {id: ar_invoices, table: ar_invoices, key: invoice_id, grain: one row per customer invoice}
+  - {id: ap_bills, table: ap_bills, key: bill_id, grain: one row per vendor bill}
+  - {id: bank_transactions, table: bank_transactions, key: txn_id}
+  - {id: budgets, table: budgets, key: budget_id, grain: one row per budget line per week (phased budget)}
+joins:
+  - {id: gl_journals, left: gl_entries.journal_id, right: journals.journal_id, cardinality: many_to_one, status: approved}
+  - {id: gl_accounts, left: gl_entries.account_id, right: accounts_chart.account_id, cardinality: many_to_one, status: approved}
+  - {id: gl_cost_centers, left: gl_entries.cost_center_id, right: cost_centers.cost_center_id, cardinality: many_to_one, status: approved}
+  - {id: gl_entities, left: gl_entries.entity_id, right: legal_entities.entity_id, cardinality: many_to_one, status: approved}
+  - {id: ar_gl, left: ar_invoices.gl_entry_id, right: gl_entries.entry_id, cardinality: one_to_one, status: approved}
+  - {id: ap_gl, left: ap_bills.gl_entry_id, right: gl_entries.entry_id, cardinality: one_to_one, status: approved}
+  - {id: bank_entities, left: bank_transactions.entity_id, right: legal_entities.entity_id, cardinality: many_to_one, status: approved}
+  - {id: bank_accounts, left: bank_transactions.account_id, right: accounts_chart.account_id, cardinality: many_to_one, status: approved}
+  - {id: bank_cost_centers, left: bank_transactions.cost_center_id, right: cost_centers.cost_center_id, cardinality: many_to_one, status: approved}
+  - {id: budgets_cost_centers, left: budgets.cost_center_id, right: cost_centers.cost_center_id, cardinality: many_to_one, status: approved}
+  - {id: budgets_accounts, left: budgets.account_id, right: accounts_chart.account_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: revenue
+    label: Revenue
+    synonyms: [income, top line, turnover]
+    owner: finance_owner
+    type: sum
+    entity: gl_entries
+    expression: gl_entries.credit - gl_entries.debit
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('revenue')"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: cogs
+    label: Cost of goods sold
+    synonyms: [COGS, direct cost]
+    owner: finance_owner
+    type: sum
+    entity: gl_entries
+    expression: gl_entries.debit - gl_entries.credit
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('cogs')"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: gross_profit
+    label: Gross profit
+    synonyms: [GP, profit]
+    owner: finance_owner
+    type: derived
+    expression: revenue - cogs
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false  # truly additive; every derived metric is treated as non-additive (ADR-025)
+  - id: opex
+    label: Operating expenses
+    synonyms: [operating costs, indirect expenses, opex, kharcha]
+    owner: finance_owner
+    type: sum
+    entity: gl_entries
+    expression: gl_entries.debit - gl_entries.credit
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('opex')"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: ebitda
+    label: EBITDA
+    synonyms: [operating profit proxy, profit]
+    owner: finance_owner
+    type: derived
+    expression: gross_profit - opex
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+  - id: ebitda_margin
+    label: EBITDA margin
+    synonyms: [EBITDA %]
+    owner: finance_owner
+    type: derived
+    expression: ebitda / revenue * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: -100, max: 100}
+  - id: net_profit
+    label: Net profit
+    synonyms: [PAT, bottom line, profit, munafa]
+    owner: finance_owner
+    type: sum
+    entity: gl_entries
+    expression: gl_entries.credit - gl_entries.debit
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('revenue', 'cogs', 'opex', 'da', 'other_income')"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: expense_by_head
+    label: Expense amount
+    synonyms: [spend, expenses, expense]
+    owner: finance_owner
+    type: sum
+    entity: gl_entries
+    expression: gl_entries.debit - gl_entries.credit
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('cogs', 'opex', 'da')"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: budget_amount
+    label: Budget
+    owner: finance_owner
+    type: sum
+    entity: budgets
+    expression: budgets.amount
+    time: {column: budgets.budget_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+  - id: budget_variance
+    label: Budget variance
+    description: Actual expense minus the phased budget (positive = over budget).
+    synonyms: [variance vs budget, BvA, budget vs actual]
+    owner: finance_owner
+    type: derived
+    expression: expense_by_head - budget_amount
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: false
+  - id: ar_balance
+    label: Accounts receivable
+    synonyms: [receivables, debtors, AR, dues, udhaar]
+    owner: finance_owner
+    type: sum
+    entity: ar_invoices
+    expression: ar_invoices.amount
+    snapshot: {valid_from: ar_invoices.issued_at, valid_to: ar_invoices.paid_at}
+    filters: ["gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: ar_invoices.issued_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: ar_over_90
+    label: Receivables over 90 days
+    synonyms: [90+ debtors, old dues, dues]
+    owner: finance_owner
+    type: sum
+    entity: ar_invoices
+    expression: ar_invoices.amount
+    snapshot: {valid_from: ar_invoices.aged_90_at, valid_to: ar_invoices.paid_at}
+    filters: ["gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: ar_invoices.aged_90_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: ap_balance
+    label: Accounts payable
+    synonyms: [payables, creditors, AP]
+    owner: finance_owner
+    type: sum
+    entity: ap_bills
+    expression: ap_bills.amount
+    snapshot: {valid_from: ap_bills.billed_at, valid_to: ap_bills.paid_at}
+    filters: ["gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: ap_bills.billed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  # Days in the period, counted as days with posted GL lines (ADR-045 disclosure).
+  - id: posting_days
+    label: Days with postings
+    owner: finance_owner
+    type: count
+    entity: gl_entries
+    per_entity: {keys: [gl_entries.ledger], per_day: true}
+    filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: dso
+    label: Days sales outstanding
+    synonyms: [DSO, debtor days]
+    owner: finance_owner
+    type: derived
+    expression: ar_balance / revenue * posting_days
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 365}
+  - id: dpo
+    label: Days payables outstanding
+    synonyms: [DPO, creditor days]
+    owner: finance_owner
+    type: derived
+    expression: ap_balance / cogs * posting_days
+    unit: duration
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0, max: 365}
+  - id: cash_balance
+    label: Cash balance
+    synonyms: [bank balance, cash in hand, cash]
+    owner: treasury_owner
+    type: sum
+    entity: bank_transactions
+    expression: bank_transactions.amount
+    snapshot: {valid_from: bank_transactions.txn_date}
+    time: {column: bank_transactions.txn_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: net_cash_flow
+    label: Net cash flow
+    synonyms: [cash burn, cash flow, cash]
+    owner: treasury_owner
+    type: sum
+    entity: bank_transactions
+    expression: bank_transactions.amount
+    time: {column: bank_transactions.txn_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+dimensions:
+  - {id: legal_entity, label: Legal entity, column: legal_entities.entity_name, key: legal_entities.entity_id, synonyms: [company code, entity], indexable: true}
+  - {id: cost_center, label: Cost centre, column: cost_centers.name, synonyms: [department, CC, cost center], indexable: true, org_binding: cost_center}
+  - {id: gl_account, label: GL account, column: accounts_chart.account_name, key: accounts_chart.account_id, synonyms: [ledger, account head], indexable: true, high_cardinality: true}
+  - {id: vendor, label: Vendor, column: ap_bills.vendor_name, synonyms: [supplier, party], indexable: true, high_cardinality: true}
+  - {id: customer, label: Customer, column: ar_invoices.customer_account, synonyms: [debtor, party], indexable: true, high_cardinality: true}
+  - {id: account_group, label: Account group, column: accounts_chart.group_name, synonyms: [P&L line, head], indexable: true}
+ambiguous_terms: [profit, cash, dues, party]

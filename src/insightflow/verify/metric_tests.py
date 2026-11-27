@@ -145,7 +145,12 @@ def run_golden_tests(
                 CompileOptions(dialect=dialect, timezone=test.timezone, now=datetime.now(UTC)),
             )
             result = connector.execute(compiled, OperationScope(limits or Limits()))
-            keep = [i for i, c in enumerate(result.columns) if not c.name.endswith("__key")]
+            counts = {o.name for o in compiled.output if o.role == "cell_count"}  # OH-07
+            keep = [
+                i
+                for i, c in enumerate(result.columns)
+                if not c.name.endswith("__key") and c.name not in counts
+            ]
             actual = [tuple(_norm(r[i]) for i in keep) for r in result.rows]
             if test.expected.rows is not None:
                 expected = [tuple(_norm(v) for v in row) for row in test.expected.rows]

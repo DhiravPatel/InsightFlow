@@ -1,0 +1,96 @@
+pack:
+  id: sas
+  version: 0.1.0
+  title: B2B SaaS
+  spec: XVI.SAS
+  description: Subscriptions, plans, seats, usage, billing, churn and expansion.
+  reference_tables: [accounts, subscriptions, subscription_changes, invoices, plans, usage_events, users,
+                     support_tickets]
+  default_time_column: subscription_changes.effective_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [mrr, arr, new_mrr, expansion_mrr, contraction_mrr, churned_mrr, logo_churn_rate, nrr,
+                     grr, active_accounts, arpa, dau, seat_utilization, trial_conversion_rate, billings,
+                     collections, ar_overdue]
+  helper_metrics: [churned_accounts, start_accounts, start_mrr, cohort_expansion, cohort_contraction,
+                   cohort_churn, user_days, active_days, distinct_user_count, purchased_seats, trials_ended,
+                   trials_converted]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [active_accounts]
+    team_lead: [new_mrr, trial_conversion_rate]
+    manager: [new_mrr, expansion_mrr, churned_mrr, seat_utilization]
+    vp: [arr, nrr, logo_churn_rate, new_mrr]
+    founder: [arr, nrr, grr, logo_churn_rate, collections]
+    finance: [billings, collections, ar_overdue, mrr]
+  # Customer-success roles are scoped to a segment; leadership and finance are company-wide.
+  principals:
+    frontline: {user: csm.smb, roles: [csm], keys: [SMB]}
+    team_lead: {user: lead.midmarket, roles: [cs_lead], keys: [Mid-market]}
+    manager: {user: head.cs, roles: [cs_head]}
+    vp: {user: vp.revenue, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {csm: frontline, cs_lead: team_lead, cs_head: manager, vp: vp, founder: founder,
+             finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [SMB, Mid-market, Enterprise]
+  scope_dimension: segment
+  scope_key: accounts.segment
+  scope_table: null
+  frequency_source: {default: subscription_changes, account_owner: accounts, country: accounts,
+                     industry: accounts, segment: accounts}
+  golden_breakdown: [plan, segment, country, industry, billing_interval, account_owner]
+  anomaly: [plan, mrr_drop]
+  documents:
+    policies:
+      - id: cs_playbook
+        title: Customer success playbook
+        intro: Applies to every account owner.
+        heading: "§2 Seat utilization outreach"
+        metric: seat_utilization
+        dimension: account_owner
+        comparator: gte
+        period: month
+        breach: 2
+        ask: seat utilization outreach
+        rule: "Seat utilization of an owner's book must be at least {threshold} each month; below it, the CSM starts an adoption review."
+        sections:
+          - {heading: "§3 Renewals", text: "Renewal calls start 90 days before the term ends."}
+      - id: credit_policy
+        title: Credit policy
+        heading: "§3 Overdue limit"
+        metric: ar_overdue
+        dimension: segment
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the overdue receivable limit
+        rule: "Overdue receivables of a segment must not exceed {threshold} per month; above it, new orders need finance approval."
+      - id: board_plan
+        title: Board-approved plan
+        heading: "§4 Logo churn ceiling"
+        metric: logo_churn_rate
+        dimension: segment
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the logo churn ceiling
+        rule: "Monthly logo churn of a segment must not exceed {threshold} in any month."
+      - id: growth_okrs
+        title: Growth OKRs
+        heading: "§1 Trial conversion floor"
+        metric: trial_conversion_rate
+        dimension: plan
+        comparator: gte
+        period: month
+        breach: 1
+        ask: the trial conversion floor
+        rule: "Trial conversion of a plan must be at least {threshold} each month."
+    targets:
+      - {metric: arr, period: month, factor: 1.02}
+      - {metric: nrr, period: quarter, factor: 1.02}
+      - {metric: grr, period: fiscal_year, factor: 1.01}
+      - {metric: logo_churn_rate, period: month, factor: 0.9, comparator: lte}
+      - {metric: collections, period: month, factor: 1.05}

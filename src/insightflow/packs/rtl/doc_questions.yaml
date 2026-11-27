@@ -1,0 +1,11 @@
+# Hand-labelled document questions (ACC-T10). Written for this repo against documents.py.
+questions:
+  - {q: "According to the returns policy, what return rate triggers a store audit?", persona: manager, expect: [[returns_policy, "§4 Return rate audit"]]}
+  - {q: "How are refunds paid back?", persona: frontline, expect: [[returns_policy, "§5 Refund method"]]}
+  - {q: "As per the pricing policy, what is the markdown cap per department?", persona: manager, expect: [[pricing_policy, "§2.3 Markdown cap"]]}
+  - {q: "According to the loss-prevention policy, what is the shrinkage tolerance per store?", persona: vp, expect: [[lp_policy, "§1 Shrinkage tolerance"]]}
+  - {q: "As per the loss-prevention policy, how often is stock counted?", persona: team_lead, expect: [[lp_policy, "§1 Shrinkage tolerance"]]}
+  - {q: "According to the category policy, what is the gross margin floor for brands?", persona: vp, expect: [[category_policy, "§6 Margin floor"]]}
+  - {q: "According to the targets document, what is the net sales target for October 2026?", persona: founder, expect: [[targets_fy27, "Monthly targets"], [targets_fy27_pdf, "Targets FY 2026-27 (PDF)"]]}
+  - {q: "According to the targets document, what is the gross margin target for the financial year?", persona: founder, expect: [[targets_fy27, "Annual targets"], [targets_fy27_pdf, "Targets FY 2026-27 (PDF)"]]}
+acl_probes: []

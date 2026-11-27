@@ -68,6 +68,8 @@ class ModelTierConfig(_Strict):
     #: SEC2-11: model files are verified by SHA-256 before load.
     model_sha256: str | None = None
     base_url: str | None = None  # ollama only; must be loopback under zero_cost
+    #: Ollama model tag (e.g. "llama3.2:3b"); llama.cpp uses ``model_path`` instead.
+    model: str | None = Field(default=None, max_length=120)
     max_tokens: int = Field(default=512, ge=1, le=32_768)
     enabled: bool = False
 
@@ -193,6 +195,9 @@ class IRConfig(_Strict):
 class PersonasConfig(_Strict):
     #: Host role -> persona (P-01, IF-SYS-108-V01). Unmapped roles grant no persona.
     role_map: dict[str, Persona] = Field(default_factory=dict)
+    #: Per-persona jargon list override (P-05): terms the narrative must not use unless the
+    #: question did. Personas not listed keep the built-in list in ``narrative/persona.py``.
+    jargon: dict[Persona, list[str]] = Field(default_factory=dict)
 
 
 class CatalogConfig(_Strict):

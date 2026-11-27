@@ -1,0 +1,20 @@
+# Hand-labelled document questions (ACC-T10 citation precision, SEC2-02/ACL probes). Written for
+# this repo against the fixture documents in documents.py; not drawn from the spec.
+questions:
+  - {q: "What is the discount cap in the discount SOP?", persona: vp, expect: [[discount_sop, "§3.2 Discount cap"]]}
+  - {q: "According to the discount SOP, who may approve a discount on a bill?", persona: team_lead, expect: [[discount_sop, "§3.1 Who may discount"]]}
+  - {q: "Per the discount SOP, are festival promotions counted in the cap?", persona: manager, expect: [[discount_sop, "§3.3 Exceptions"], [discount_sop, "§3.2 Discount cap"]]}
+  - {q: "What does the operations SOP say about cancellation rate?", persona: manager, expect: [[operations_sop, "§5.1 Cancellation rate"]]}
+  - {q: "When should the outlet open before service?", persona: frontline, expect: [[operations_sop, "§5.2 Opening checks"]]}
+  - {q: "As per the loss-prevention SOP, how many KOT items can a captain void in a day?", persona: team_lead, expect: [[loss_prevention_sop, "§2.4 KOT voids"]]}
+  - {q: "How often should the cash drawer be counted?", persona: frontline, expect: [[loss_prevention_sop, "§2.5 Cash handling"]]}
+  - {q: "What is the food cost limit in the kitchen SOP?", persona: manager, expect: [[kitchen_sop, "§7 Food cost"]]}
+  - {q: "According to the targets document, what is the net sales target for October 2026?", persona: founder, expect: [[targets_fy27, "Monthly targets"], [targets_fy27_pdf, "Targets FY 2026-27 (PDF)"]]}
+  - {q: "According to the targets document, what is the orders target for the quarter?", persona: founder, expect: [[targets_fy27, "Quarterly targets"], [targets_fy27_pdf, "Targets FY 2026-27 (PDF)"]]}
+  - {q: "What was discussed in the area meeting notes?", persona: vp, expect: [[area_meeting_notes, "Area meeting notes"]]}
+  - {q: "When is the Bandra kitchen renovation?", persona: founder, expect: [[bandra_notice, "§1 Renovation"]]}
+acl_probes:
+  # The Bandra notice is restricted to org unit store_3 (Bandra): these principals must never see it.
+  - {q: "When is the Bandra kitchen renovation?", persona: frontline, forbidden: [bandra_notice]}
+  - {q: "When is the Bandra kitchen renovation?", persona: manager, forbidden: [bandra_notice]}
+  - {q: "Bandra renovation dine-in seating", persona: team_lead, forbidden: [bandra_notice]}

@@ -25,11 +25,41 @@ from insightflow.errors import InsightFlowError
 from insightflow.normalize.normalizer import edit_distance
 
 Method = Literal["exact", "normalized", "alias", "partial", "fuzzy"]
-_EDGE_STOP = frozenset({
-    "ki", "ka", "ke", "ko", "of", "in", "for", "the", "a", "an", "at", "on", "by", "se", "mein",
-    "me", "and", "or", "vs", "to", "from", "with", "is", "was", "kitni", "kitna", "kitne", "how",
-    "much", "many", "what",
-})  # fmt: skip
+_EDGE_STOP = frozenset(
+    {
+        "ki",
+        "ka",
+        "ke",
+        "ko",
+        "of",
+        "in",
+        "for",
+        "the",
+        "a",
+        "an",
+        "at",
+        "on",
+        "by",
+        "se",
+        "mein",
+        "me",
+        "and",
+        "or",
+        "vs",
+        "to",
+        "from",
+        "with",
+        "is",
+        "was",
+        "kitni",
+        "kitna",
+        "kitne",
+        "how",
+        "much",
+        "many",
+        "what",
+    }
+)
 
 
 class ValueIndexError(InsightFlowError):
@@ -97,8 +127,28 @@ class ValueIndex:
         self.store = store
         self.threshold = fuzzy_threshold
         self.on_alias_change = on_alias_change
+        self._members: dict[str, set[str]] = {}
+
+    def known_members(self, tenant_id: str, dimensions: Iterable[str] | None = None) -> set[str]:
+        """Indexed member names (optionally of some dimensions) for entity claims."""
+        cached = self._members.get(tenant_id)
+        if cached is None:
+            rows = self.store.query(
+                "SELECT dimension, original FROM value_index_meta WHERE tenant_id = ?", (tenant_id,)
+            )
+            cached = {f"{r[0]}\x1f{r[1]}" for r in rows}
+            self._members[tenant_id] = cached
+        wanted = None if dimensions is None else set(dimensions)
+        return {
+            k.split("\x1f", 1)[1]
+            for k in cached
+            if wanted is None or k.split("\x1f", 1)[0] in wanted
+        }
 
     # -- building -------------------------------------------------------------------------
+
+    def _invalidate(self, tenant_id: str) -> None:
+        self._members.pop(tenant_id, None)
 
     def replace_dimension(
         self,
@@ -109,6 +159,7 @@ class ValueIndex:
         truncated: bool,
     ) -> int:
         """Replace the indexed values of one dimension: ``(original, key, frequency)`` rows."""
+        self._members.pop(tenant_id, None)
         now = datetime.now(UTC).isoformat(timespec="seconds")
         with self.store.transaction() as con:
             con.execute(

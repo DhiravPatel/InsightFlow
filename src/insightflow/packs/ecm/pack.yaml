@@ -1,0 +1,98 @@
+pack:
+  id: ecm
+  version: 0.1.0
+  title: E-commerce and D2C
+  spec: XVI.ECM
+  description: Online storefront orders, sessions, carts, fulfilment, returns and marketing attribution.
+  # The ten listed reference tables plus ad_spend (CAC and ROAS need a spend source; ADR-045).
+  reference_tables: [orders, order_items, products, sessions, carts, customers, shipments, returns,
+                     campaigns, coupons, ad_spend]
+  default_time_column: orders.placed_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [gmv, net_revenue, orders, aov, sessions, conversion_rate, cart_abandonment_rate,
+                     cod_share, rto_rate, return_rate, refund_amount, new_customers, repeat_purchase_rate,
+                     cac, roas, delivery_tat_days, coupon_discount, units_sold]
+  helper_metrics: [item_net_sales, carts_created, carts_abandoned, cod_orders, shipped_shipments,
+                   rto_shipments, returned_units, delivered_units, active_customers, repeat_customers,
+                   marketing_spend, attributed_revenue, tat_total_days, delivered_shipments]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [orders, units_sold]
+    team_lead: [orders, rto_rate, delivery_tat_days]
+    manager: [net_revenue, conversion_rate, aov, cart_abandonment_rate]
+    vp: [net_revenue, cac, roas, repeat_purchase_rate]
+    founder: [gmv, net_revenue, cac, repeat_purchase_rate, rto_rate]
+    finance: [net_revenue, refund_amount, coupon_discount, cod_share]
+  # Fulfilment roles are scoped to the states they serve; growth and finance roles are
+  # company-wide (sessions have no geography, so session metrics cannot be state-scoped).
+  principals:
+    frontline: {user: fl.mumbai, roles: [fulfilment_associate], keys: [Maharashtra]}
+    team_lead: {user: tl.bengaluru, roles: [fulfilment_lead], keys: [Karnataka]}
+    manager: {user: ecom.manager, roles: [ecommerce_manager]}
+    vp: {user: vp.growth, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {fulfilment_associate: frontline, fulfilment_lead: team_lead, ecommerce_manager: manager,
+             vp: vp, founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [Maharashtra, Karnataka, Delhi, Tamil Nadu, Gujarat, Uttar Pradesh]
+  scope_dimension: state
+  scope_key: orders.ship_state
+  scope_table: null
+  frequency_source: {default: order_items, state: orders, payment_method: orders, coupon: orders,
+                     utm_source: sessions, device: sessions}
+  golden_breakdown: [category, state, payment_method, product, device, utm_source, coupon, campaign]
+  anomaly: [product, gmv_drop]
+  documents:
+    policies:
+      - id: fulfilment_sop
+        title: Fulfilment SOP
+        intro: Applies to every state we ship to. The logistics lead reviews it each quarter.
+        heading: "§3 RTO ceiling"
+        metric: rto_rate
+        dimension: state
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the RTO ceiling
+        rule: "The RTO rate of a state must not exceed {threshold} of shipped orders in any month; above it, cash on delivery is switched off for that state."
+        sections:
+          - {heading: "§4 Packing", text: "Fragile items are double boxed before dispatch."}
+      - id: promotions_policy
+        title: Promotions policy
+        heading: "§2 Coupon discount cap"
+        metric: coupon_discount
+        dimension: coupon
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the coupon discount cap
+        rule: "Discount given through a single coupon must not exceed {threshold} per coupon per month."
+      - id: logistics_sla
+        title: Logistics SLA
+        heading: "§1 Delivery turnaround"
+        metric: delivery_tat_days
+        dimension: state
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the delivery turnaround limit
+        rule: "Average delivery turnaround in a state must not exceed {threshold} days in any month."
+      - id: category_policy
+        title: Category policy
+        heading: "§5 Return-rate threshold"
+        metric: return_rate
+        dimension: product
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the return-rate threshold
+        rule: "The return rate of a product must not exceed {threshold} of delivered units in any month; products above it are reviewed by the category team."
+    targets:
+      - {metric: gmv, period: month, factor: 1.08}
+      - {metric: net_revenue, period: quarter, factor: 1.05}
+      - {metric: cac, period: fiscal_year, factor: 0.9, comparator: lte}
+      - {metric: repeat_purchase_rate, period: month, factor: 1.1}
+      - {metric: rto_rate, period: month, factor: 0.9, comparator: lte}

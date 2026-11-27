@@ -1,0 +1,20 @@
+# Eval policy for the SaaS pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [csm, cs_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [cs_head, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, segment]
+    scoping_roles: [manager]
+    bindings: [{unit_type: segment, dimension: segment}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: seg_smb, parent: company, type: segment, name: SMB, keys: {segment: [SMB]}}
+      - {id: seg_mid, parent: company, type: segment, name: Mid-market, keys: {segment: [Mid-market]}}
+      - {id: seg_ent, parent: company, type: segment, name: Enterprise, keys: {segment: [Enterprise]}}
+    memberships:
+      - {user: csm.smb, unit: seg_smb, role: member}
+      - {user: lead.midmarket, unit: seg_mid, role: member}

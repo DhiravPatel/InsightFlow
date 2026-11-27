@@ -1,0 +1,21 @@
+# Eval policy for the support pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [support_agent, support_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [support_head, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, team]
+    scoping_roles: [manager]
+    bindings: [{unit_type: team, dimension: support_team}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: team_payments, parent: company, type: team, name: Payments, keys: {support_team: [1]}}
+      - {id: team_onboarding, parent: company, type: team, name: Onboarding, keys: {support_team: [2]}}
+      - {id: team_technical, parent: company, type: team, name: Technical, keys: {support_team: [3]}}
+      - {id: team_billing, parent: company, type: team, name: Billing, keys: {support_team: [4]}}
+    memberships:
+      - {user: agent.kiran, unit: team_onboarding, role: member}
+      - {user: lead.payments, unit: team_payments, role: member}

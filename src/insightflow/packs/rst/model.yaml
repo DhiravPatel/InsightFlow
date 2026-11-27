@@ -1,0 +1,430 @@
+# Restaurant and QSR pack (XVI.RST) - semantic model template over the reference tables.
+# Drafts until an owner approves them (IF-SYS-113-V03). Helper metrics (all_orders,
+# aggregator_net_sales, food_item_sales, food_consumption) exist only to express the pack's
+# ratio metrics through the semantic layer; they are listed under helper_metrics in pack.yaml.
+semantic_model: {id: pack_rst, version: 1}
+entities:
+  - {id: bills, table: bills, key: bill_id, grain: one row per bill}
+  - {id: bill_items, table: bill_items, key: bill_item_id, grain: one row per bill line}
+  - {id: items, table: items, key: item_id}
+  - {id: categories, table: categories, key: category_id}
+  - {id: outlets, table: outlets, key: outlet_id}
+  - {id: staff, table: staff, key: staff_id}
+  - {id: customers, table: customers, key: customer_id}
+  - {id: kots, table: kots, key: kot_id, grain: one row per kitchen order ticket line}
+  - {id: aggregator_orders, table: aggregator_orders, key: agg_order_id}
+  - {id: payments, table: payments, key: payment_id}
+  - {id: inventory_consumption, table: inventory_consumption, key: consumption_id, grain: one row per outlet per day}
+joins:
+  - {id: bills_outlets, left: bills.outlet_id, right: outlets.outlet_id, cardinality: many_to_one, status: approved}
+  - {id: bills_staff, left: bills.captain_id, right: staff.staff_id, cardinality: many_to_one, status: approved}
+  - {id: bills_customers, left: bills.customer_id, right: customers.customer_id, cardinality: many_to_one, status: approved}
+  - {id: lines_bills, left: bill_items.bill_id, right: bills.bill_id, cardinality: many_to_one, status: approved}
+  - {id: lines_items, left: bill_items.item_id, right: items.item_id, cardinality: many_to_one, status: approved}
+  - {id: items_categories, left: items.category_id, right: categories.category_id, cardinality: many_to_one, status: approved}
+  - {id: kots_bills, left: kots.bill_id, right: bills.bill_id, cardinality: many_to_one, status: approved}
+  - {id: kots_items, left: kots.item_id, right: items.item_id, cardinality: many_to_one, status: approved}
+  - {id: aggregator_bills, left: aggregator_orders.bill_id, right: bills.bill_id, cardinality: many_to_one, status: approved}
+  - {id: payments_bills, left: payments.bill_id, right: bills.bill_id, cardinality: many_to_one, status: approved}
+  - {id: consumption_outlets, left: inventory_consumption.outlet_id, right: outlets.outlet_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: net_sales
+    label: Net sales
+    synonyms: [net revenue, sales, bikri, revenue]
+    owner: finance_owner
+    type: sum
+    expression: bills.sub_total - bills.discount_amount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+    # ACC-M08 rewrite (ADR-040): by item/category the bill amount is split over its non-void
+    # lines pro rata to line value; by payment mode, pro rata to the amount paid by each mode.
+    allocate:
+      - {to: bill_items, weight: bill_items.net_amount, filters: ["bill_items.is_void = false"],
+         label: "the bill's items, in proportion to item value"}
+      - {to: payments, weight: payments.amount, label: "payment modes, in proportion to the amount paid"}
+  - id: gross_sales
+    label: Gross sales
+    synonyms: [gross revenue, sales before discount, sales]
+    owner: finance_owner
+    type: sum
+    expression: bills.sub_total
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    # ACC-M08 rewrite (ADR-040): by item/category the bill amount is split over its non-void
+    # lines pro rata to line value; by payment mode, pro rata to the amount paid by each mode.
+    allocate:
+      - {to: bill_items, weight: bill_items.net_amount, filters: ["bill_items.is_void = false"],
+         label: "the bill's items, in proportion to item value"}
+      - {to: payments, weight: payments.amount, label: "payment modes, in proportion to the amount paid"}
+  - id: orders
+    label: Orders
+    synonyms: [bills, order count, kitne order]
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: bills.bill_id
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: aov
+    label: Average order value
+    synonyms: [average bill value, ABV, APC, avg ticket]
+    owner: finance_owner
+    type: ratio
+    numerator: net_sales
+    denominator: orders
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: covers
+    label: Covers
+    synonyms: [pax, guests, footfall]
+    owner: ops_owner
+    type: sum
+    expression: bills.pax
+    filters: ["bills.order_source = 'DIN'", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    # ACC-M08 rewrite (ADR-040): by item/category the bill amount is split over its non-void
+    # lines pro rata to line value; by payment mode, pro rata to the amount paid by each mode.
+    allocate:
+      - {to: bill_items, weight: bill_items.net_amount, filters: ["bill_items.is_void = false"],
+         label: "the bill's items, in proportion to item value"}
+      - {to: payments, weight: payments.amount, label: "payment modes, in proportion to the amount paid"}
+  - id: qty_sold
+    label: Quantity sold
+    synonyms: [units sold, kitne bike, portions]
+    owner: ops_owner
+    type: sum
+    entity: bill_items
+    expression: bill_items.quantity
+    filters: ["bill_items.is_void = false", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: quantity
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: item_sales
+    label: Item sales
+    synonyms: [item revenue, dish sales, sales]
+    owner: finance_owner
+    type: sum
+    entity: bill_items
+    expression: bill_items.net_amount
+    filters: ["bill_items.is_void = false", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: discount_amount
+    label: Discount amount
+    synonyms: [discounts, chhoot, offers given]
+    owner: finance_owner
+    type: sum
+    expression: bills.discount_amount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+    # ACC-M08 rewrite (ADR-040): by item/category the bill amount is split over its non-void
+    # lines pro rata to line value; by payment mode, pro rata to the amount paid by each mode.
+    allocate:
+      - {to: bill_items, weight: bill_items.net_amount, filters: ["bill_items.is_void = false"],
+         label: "the bill's items, in proportion to item value"}
+      - {to: payments, weight: payments.amount, label: "payment modes, in proportion to the amount paid"}
+  - id: discount_pct
+    label: Discount %
+    synonyms: [discount rate, discount percentage]
+    owner: finance_owner
+    type: derived
+    expression: discount_amount / gross_sales * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: cancelled_orders
+    label: Cancelled orders
+    synonyms: [cancellations, cancelled bills, cancel hue]
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: bills.bill_id
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+    filters: ["bills.status = 'cancelled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: all_orders
+    label: All orders including cancelled
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: bills.bill_id
+    filters: ["bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: cancellation_rate
+    label: Cancellation rate
+    synonyms: [cancel rate]
+    owner: ops_owner
+    type: derived
+    expression: cancelled_orders / all_orders * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: kot_void_count
+    label: Voided KOT items
+    synonyms: [KOT cancellations, void items, cancellations]
+    owner: ops_owner
+    type: count
+    entity: kots
+    filters: ["kots.is_void = true", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: aggregator_net_sales
+    label: Aggregator net sales
+    owner: finance_owner
+    type: sum
+    expression: bills.sub_total - bills.discount_amount
+    filters: ["bills.order_source IN ('SWG', 'ZMT')", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+    # ACC-M08 rewrite (ADR-040): by item/category the bill amount is split over its non-void
+    # lines pro rata to line value; by payment mode, pro rata to the amount paid by each mode.
+    allocate:
+      - {to: bill_items, weight: bill_items.net_amount, filters: ["bill_items.is_void = false"],
+         label: "the bill's items, in proportion to item value"}
+      - {to: payments, weight: payments.amount, label: "payment modes, in proportion to the amount paid"}
+  - id: aggregator_share
+    label: Aggregator share of sales
+    synonyms: [online share, Swiggy Zomato share]
+    owner: finance_owner
+    type: derived
+    expression: aggregator_net_sales / net_sales * 100
+    unit: percent
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: aggregator_commission
+    label: Aggregator commission
+    synonyms: [platform fee, commission]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.commission_amount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: tax_collected
+    label: Tax collected (GST)
+    synonyms: [GST, tax]
+    owner: finance_owner
+    type: sum
+    expression: bills.cgst + bills.sgst + bills.igst
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: food_item_sales
+    label: Food item sales
+    owner: finance_owner
+    type: sum
+    entity: bill_items
+    expression: bill_items.net_amount
+    filters: ["items.is_food = true", "bill_items.is_void = false", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: food_consumption
+    label: Food consumption value
+    owner: kitchen_owner
+    type: sum
+    entity: inventory_consumption
+    expression: inventory_consumption.consumption_value
+    time: {column: inventory_consumption.consumed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: food_cost_pct
+    label: Food cost %
+    synonyms: ["COGS %", food cost]
+    owner: kitchen_owner
+    type: derived
+    expression: food_consumption / food_item_sales * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  # New customers are counted at the bill that was their first, so the outlet of that bill
+  # scopes them (ADR-039); customers.first_bill_at is the customer's first settled bill.
+  - id: new_customers
+    label: New customers
+    synonyms: [first-time customers, naye customer, customers]
+    owner: marketing_owner
+    type: count_distinct
+    entity: bills
+    distinct_key: bills.customer_id
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false",
+              "bills.customer_id IS NOT NULL", "bills.settled_at = customers.first_bill_at"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: active_customers
+    label: Customers with a bill
+    owner: ops_owner
+    type: count_distinct
+    entity: bills
+    distinct_key: bills.customer_id
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false",
+              "bills.customer_id IS NOT NULL"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: repeat_customers
+    label: Repeat customers
+    owner: ops_owner
+    type: count
+    entity: bills
+    per_entity: {keys: [bills.customer_id], having_distinct: bills.bill_id, having_min: 2}
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false",
+              "bills.customer_id IS NOT NULL"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: repeat_rate
+    label: Repeat customer rate
+    description: Customers with at least 2 bills in the period / customers with a bill, x 100.
+    synonyms: [repeat %, returning customers, customers]
+    owner: ops_owner
+    type: derived
+    expression: repeat_customers / active_customers * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: dine_in_orders
+    label: Dine-in orders
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: bills.bill_id
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false",
+              "bills.order_source = 'DIN'"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: table_days
+    label: Table-days open
+    description: Tables x days the outlet settled at least one bill.
+    owner: ops_owner
+    type: sum
+    entity: bills
+    expression: outlets.tables_count
+    per_entity: {keys: [bills.outlet_id], per_day: true}
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0}
+  - id: table_turnover
+    label: Table turnover
+    description: Dine-in bills / (tables x open days).
+    synonyms: [table turns, TTR]
+    owner: ops_owner
+    type: ratio
+    numerator: dine_in_orders
+    denominator: table_days
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 50}
+dimensions:
+  - {id: outlet, label: Outlet, column: outlets.outlet_name, key: outlets.outlet_id, synonyms: [store, branch, restaurant, dukaan], indexable: true, org_binding: store}
+  - {id: item, label: Item, column: items.item_name, key: items.item_id, synonyms: [dish, menu item, product], indexable: true, high_cardinality: true}
+  - {id: category, label: Category, column: categories.category_name, synonyms: [menu category, section], indexable: true}
+  - {id: channel, label: Order channel, column: bills.order_source, synonyms: [source, platform, order source], indexable: true,
+     values_alias: {SWG: Swiggy, ZMT: Zomato, DIN: Dine-in, TKW: Takeaway}}
+  - {id: payment_mode, label: Payment mode, column: payments.mode, synonyms: [tender, payment method], indexable: true}
+  - {id: captain, label: Captain, column: staff.staff_name, key: staff.staff_id, synonyms: [waiter, steward, server], indexable: true, high_cardinality: true}
+  - {id: city, label: City, column: outlets.city, synonyms: [shehar, location city], indexable: true}
+  - {id: daypart, label: Daypart, column: bills.daypart, synonyms: [time slot, meal period], indexable: true}
+  - {id: customer_name, label: Customer, column: customers.customer_name, pii: true}
+glossary:
+  - {term: revenue, maps_to: {metric: net_sales}}
+ambiguous_terms: [sales, cancellations, customers]  # GC-RST-0160

@@ -1,0 +1,23 @@
+# Eval policy for the inventory pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [warehouse_associate, warehouse_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [supply_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, region, warehouse]
+    scoping_roles: [manager]
+    bindings: [{unit_type: warehouse, dimension: warehouse}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: west_south, parent: company, type: region, name: West and South}
+      - {id: north_east, parent: company, type: region, name: North and East}
+      - {id: wh_1, parent: west_south, type: warehouse, name: Bhiwandi, keys: {warehouse: [1]}}
+      - {id: wh_2, parent: west_south, type: warehouse, name: Hoskote, keys: {warehouse: [2]}}
+      - {id: wh_4, parent: west_south, type: warehouse, name: Chennai, keys: {warehouse: [4]}}
+      - {id: wh_3, parent: north_east, type: warehouse, name: Gurugram, keys: {warehouse: [3]}}
+    memberships:
+      - {user: wh.bhiwandi, unit: wh_1, role: member}
+      - {user: lead.hoskote, unit: wh_2, role: member}

@@ -2,9 +2,9 @@
 
 Operator commands: ``doctor`` (--zero-cost, --licences, --sizing), ``connect``, ``discover``,
 ``lint``, ``migrate``, ``backup``, ``compile``, ``metric-test``, ``certify``, ``ask``,
-``explain``, ``index-values``, ``load-vql`` and ``audit-verify``. Commands from
-the CLAUDE.md layout that do not work yet (init, suggest, eval, studio, mcp) are not
-registered (docs/PLAN.md).
+``explain``, ``index-values``, ``load-vql``, ``audit-verify``, ``eval run``,
+``pack lint|generate``, ``documents ingest|list``, ``calibration install``. Commands from
+the CLAUDE.md layout that do not work yet (init, suggest, studio, mcp) are not registered.
 
 The CLI is a trusted operator surface: it acts as ``--user`` (default: the OS user) within
 ``--tenant`` and builds a ``UserContext`` with ``auth_source="cli"``.
@@ -324,6 +324,147 @@ def _cmd_load_vql(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_eval_run(args: argparse.Namespace) -> int:
+    import json
+    from datetime import UTC, datetime
+
+    from insightflow.eval import report
+    from insightflow.eval.runner import run
+    from insightflow.packs import available
+
+    packs = args.pack or available()
+    prefixes = tuple(args.case or ())
+    runs, summary, calibration = run(
+        packs,
+        seed=args.seed,
+        size=args.size,
+        workdir=Path(args.workdir) if args.workdir else None,
+        case_filter=(lambda c: c.id.startswith(prefixes)) if prefixes else None,
+    )
+    meta = {
+        "packs": packs,
+        "seed": args.seed,
+        "size": args.size,
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "version": __version__,
+    }
+    doc = report.to_json(runs, summary, calibration, meta)
+    paths = report.write(Path(args.out), doc, calibration)
+    print(report.to_markdown(doc))
+    for kind, path in paths.items():
+        print(f"{kind}: {path}")
+    if args.baseline:
+        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        waived = set()
+        if args.waivers:
+            waived = {
+                line.strip()
+                for line in Path(args.waivers).read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith("#")
+            }
+        current = report.outcomes(runs)
+        if prefixes:  # a filtered run is compared only on the cases it ran
+            baseline = {k: v for k, v in baseline.items() if k.split("|")[0].startswith(prefixes)}
+        blocked = report.regressions(current, baseline, waived)
+        if blocked:
+            print(f"EV-05: {len(blocked)} case(s) passed in the baseline and fail now:")
+            for k in blocked:
+                print(f"  {k}")
+            return EXIT_FAIL
+        print(f"EV-05: no regressions against {args.baseline}")
+    return EXIT_OK
+
+
+def _cmd_pack_lint(args: argparse.Namespace) -> int:
+    import tempfile
+
+    from insightflow.catalog.connectors.base import IntrospectScope
+    from insightflow.catalog.connectors.sqlite import SQLiteConnector
+    from insightflow.catalog.discovery import discover
+    from insightflow.context.runtime import OperationScope
+    from insightflow.packs import lint_pack, load_pack
+
+    pack = load_pack(args.pack)
+    ds = pack.generate(seed=args.seed, size="tiny")
+    with tempfile.TemporaryDirectory() as tmp:
+        db = ds.write_sqlite(Path(tmp) / f"{pack.id}.sqlite")
+        conn = SQLiteConnector("lint", db)
+        try:
+            snap = discover(conn, IntrospectScope(), OperationScope())
+        finally:
+            conn.close()
+        issues = lint_pack(pack, ds, snap)
+    for i in issues:
+        print(f"{i.severity.upper()} [{i.code}] {i.message}")
+    errors = sum(1 for i in issues if i.severity == "error")
+    print(f"pack {pack.id} {pack.version}: {len(pack.cases)} golden cases, {errors} error(s)")
+    return EXIT_FAIL if errors else EXIT_OK
+
+
+def _cmd_pack_generate(args: argparse.Namespace) -> int:
+    import json
+
+    from insightflow.packs import load_pack
+
+    pack = load_pack(args.pack)
+    ds = pack.generate(seed=args.seed, size=args.size)
+    out = Path(args.out)
+    ds.write_sqlite(out / f"{pack.id}.sqlite")
+    ds.write_duckdb(out / f"{pack.id}.duckdb")
+    manifest = {
+        "pack": pack.id,
+        "version": pack.version,
+        "seed": args.seed,
+        "size": args.size,
+        "fingerprint": ds.fingerprint(),
+        "row_counts": ds.row_counts,
+        "now": ds.now.isoformat(),
+        "ground_truth": ds.ground_truth,
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    print(json.dumps(manifest, indent=1))
+    return EXIT_OK
+
+
+def _cmd_documents_ingest(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        extra = {"collection": args.collection} if args.collection else {}
+        rep = client.ingest_documents(
+            _cli_ctx(args), args.path, remove_missing=args.remove_missing, **extra
+        )
+    for r in rep.results:
+        print(f"  {r.status:<9} {r.doc_id} v{r.version} ({r.chunks} chunks)")
+    for d in rep.removed:
+        print(f"  removed   {d}")
+    for e in rep.errors:
+        print(f"  error     {e}")
+    print(
+        f"{rep.count('added')} added, {rep.count('updated')} updated, "
+        f"{rep.count('unchanged')} unchanged, {len(rep.removed)} removed, {len(rep.errors)} errors"
+    )
+    return EXIT_FAIL if rep.errors else EXIT_OK
+
+
+def _cmd_documents_list(args: argparse.Namespace) -> int:
+    with _client(args) as client:
+        rows = client.documents(_cli_ctx(args))
+    for d in rows:
+        print(f"  {d['doc_id']} v{d['version']} [{d['status']}] {d['collection']} "
+              f"'{d['title']}' effective {d['effective_from']} ({d['chunks']} chunks)")  # fmt: skip
+    print(f"{len(rows)} document versions")
+    return EXIT_OK
+
+
+def _cmd_calibration_install(args: argparse.Namespace) -> int:
+    from insightflow.confidence.calibration import Calibration
+
+    cal = Calibration.from_json(Path(args.file).read_text(encoding="utf-8"))
+    with _client(args) as client:
+        version = client.install_calibration(_cli_ctx(args), cal, source=args.source_note)
+    print(f"installed calibration {version} (support {cal.support}, ECE {cal.ece_by_route})")
+    return EXIT_OK
+
+
 def _cmd_audit_verify(args: argparse.Namespace) -> int:
     with _client(args) as client:
         ok, bad = client.verify_audit_chain()
@@ -410,6 +551,54 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p = sub.add_parser("audit-verify", help="verify the audit log hash chain")
     p.add_argument("--config", required=True)
     p.set_defaults(func=_cmd_audit_verify)
+
+    ev = sub.add_parser("eval", help="golden-corpus evaluation (EV-01..EV-07)")
+    evs = ev.add_subparsers(dest="eval_command", required=True)
+    p = evs.add_parser("run", help="run the golden corpus offline against pack fixtures")
+    p.add_argument("--pack", action="append", help="pack id (repeatable; default: all packs)")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--size", choices=("tiny", "small", "medium"), default="tiny")
+    p.add_argument("--out", default=".insightflow/eval", help="report directory")
+    p.add_argument("--workdir", help="where fixture databases are written (default: temp dir)")
+    p.add_argument("--baseline", help="outcomes.json of a previous run: block on regressions")
+    p.add_argument("--waivers", help="file with one waived 'CASE|language' per line (EV-05)")
+    p.add_argument("--case", action="append", help="only cases whose id starts with this")
+    p.set_defaults(func=_cmd_eval_run)
+
+    pk = sub.add_parser("pack", help="domain packs (Part XVI)")
+    pks = pk.add_subparsers(dest="pack_command", required=True)
+    p = pks.add_parser("lint", help="lint a pack against its own seeded fixture")
+    p.add_argument("pack")
+    p.add_argument("--seed", type=int, default=42)
+    p.set_defaults(func=_cmd_pack_lint)
+    p = pks.add_parser("generate", help="write a pack fixture to SQLite and DuckDB")
+    p.add_argument("pack")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--size", choices=("tiny", "small", "medium"), default="tiny")
+    p.add_argument("--out", required=True, help="output directory")
+    p.set_defaults(func=_cmd_pack_generate)
+
+    docs = sub.add_parser("documents", help="document index for RAG (§46-§52)")
+    docss = docs.add_subparsers(dest="documents_command", required=True)
+    p = docss.add_parser("ingest", help="ingest a file or sync a directory (governance)")
+    common(p)
+    p.add_argument("path")
+    p.add_argument(
+        "--remove-missing", action="store_true", help="drop documents whose files are gone"
+    )
+    p.add_argument("--collection", help="collection for a single file without front matter")
+    p.set_defaults(func=_cmd_documents_ingest)
+    p = docss.add_parser("list", help="list document versions (governance)")
+    common(p)
+    p.set_defaults(func=_cmd_documents_list)
+
+    cal = sub.add_parser("calibration", help="confidence calibration (IF-SYS-111)")
+    cals = cal.add_subparsers(dest="calibration_command", required=True)
+    p = cals.add_parser("install", help="store a fitted calibration and make it active")
+    common(p)
+    p.add_argument("file", help="calibration.json written by 'insightflow eval run'")
+    p.add_argument("--source-note", default="eval run", help="where the calibration came from")
+    p.set_defaults(func=_cmd_calibration_install)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -103,6 +103,7 @@ _ALLOWED_NODES: frozenset[type[exp.Expr]] = frozenset(
         exp.TimeToStr,
         exp.TsOrDsToTimestamp,
         exp.TimestampTrunc,
+        exp.TimeToUnix,
         exp.DateTrunc,
         exp.Var,
         exp.Interval,
@@ -217,6 +218,7 @@ def approve(
     assumptions: tuple[str, ...] = (),
     ir_node_id: str | None = None,
     compiler_version: str = "",
+    window: tuple[str, str] | None = None,
 ) -> CompiledQuery:
     tables = tuple(sorted({t.lower() for t in allowed_tables}))
     inspect(sql, dialect, allowed_tables=tables, param_names=params.keys())
@@ -232,4 +234,5 @@ def approve(
         assumptions=assumptions,
         ir_node_id=ir_node_id,
         compiler_version=compiler_version,
+        window=window,
     )

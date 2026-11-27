@@ -1,0 +1,95 @@
+pack:
+  id: hrp
+  version: 0.1.0
+  title: HR and People
+  spec: XVI.HRP
+  description: Headcount, hiring, attrition, attendance, payroll cost and training (privacy-sensitive).
+  # The ten listed reference tables plus grades (the grade dimension is shared by employees and
+  # requisitions, so time to hire can be broken down by grade).
+  reference_tables: [employees, employment_events, departments, locations, attendance, leave_requests,
+                     requisitions, candidates, payroll_runs, trainings, grades]
+  default_time_column: employment_events.effective_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [headcount, hires, exits, attrition_rate, voluntary_attrition_rate, open_positions,
+                     time_to_hire_days, offer_acceptance_rate, absenteeism_rate, payroll_cost, training_hours,
+                     overtime_hours]
+  helper_metrics: [resignations, employee_weeks, hire_days_total, accepted_offers, offers_made, absent_days,
+                   scheduled_days]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [training_hours]
+    team_lead: [headcount, absenteeism_rate, overtime_hours]
+    manager: [headcount, attrition_rate, open_positions, absenteeism_rate]
+    vp: [headcount, attrition_rate, time_to_hire_days, payroll_cost]
+    founder: [headcount, attrition_rate, payroll_cost, open_positions]
+    finance: [payroll_cost, headcount, overtime_hours]
+  # Line roles are scoped to their department; HR leadership and finance are company-wide.
+  principals:
+    frontline: {user: emp.engineering, roles: [employee], keys: [1]}
+    team_lead: {user: lead.operations, roles: [team_lead], keys: [3]}
+    manager: {user: hrbp.head, roles: [hr_manager]}
+    vp: {user: vp.people, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {employee: frontline, team_lead: team_lead, hr_manager: manager, vp: vp, founder: founder,
+             finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [1, 2, 3, 4, 5, 6]
+  scope_dimension: department
+  scope_key: departments.department_id
+  scope_table: [departments, department_id, name]
+  frequency_source: {default: employees}
+  golden_breakdown: [department, location, grade, employment_type, tenure_band]
+  anomaly: [department, headcount_drop]
+  documents:
+    policies:
+      - id: labour_compliance_policy
+        title: Labour compliance policy
+        intro: Applies to every department. Overtime is counted from approved timesheets.
+        heading: "§4 Overtime cap"
+        metric: overtime_hours
+        dimension: department
+        comparator: lte
+        period: quarter
+        breach: 2
+        ask: the overtime cap
+        rule: "Overtime of a department must not exceed {threshold} hours per quarter."
+        sections:
+          - {heading: "§5 Rest days", text: "Every employee gets one weekly rest day."}
+      - id: ld_policy
+        title: L&D policy
+        heading: "§1 Minimum training"
+        metric: training_hours
+        dimension: department
+        comparator: gte
+        period: month
+        breach: 1
+        ask: minimum training hours
+        rule: "Training completed in a department must be at least {threshold} hours each month."
+      - id: ta_sla
+        title: Talent acquisition SLA
+        heading: "§2 Time to hire"
+        metric: time_to_hire_days
+        dimension: grade
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the time to hire limit
+        rule: "Average time to hire for a grade must not exceed {threshold} days in any month."
+      - id: attendance_policy
+        title: Attendance policy
+        heading: "§2 Absenteeism review"
+        metric: absenteeism_rate
+        dimension: location
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the absenteeism review threshold
+        rule: "The absenteeism rate of a location must not exceed {threshold} in any month; above it, HR reviews attendance with the site lead."
+    targets:
+      - {metric: headcount, period: month, factor: 1.04}
+      - {metric: attrition_rate, period: quarter, factor: 0.9, comparator: lte}
+      - {metric: payroll_cost, period: fiscal_year, factor: 1.03, comparator: lte}
+      - {metric: open_positions, period: month, factor: 0.85, comparator: lte}

@@ -1,0 +1,26 @@
+# Eval policy for the HR pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [employee, team_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       exclude_dimensions: [employee_name]}
+    - {roles: [hr_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], exclude_dimensions: [employee_name], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, function, department]
+    scoping_roles: [manager]
+    bindings: [{unit_type: department, dimension: department}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: tech, parent: company, type: function, name: Technology}
+      - {id: business, parent: company, type: function, name: Business}
+      - {id: dept_eng, parent: tech, type: department, name: Engineering, keys: {department: [1]}}
+      - {id: dept_sales, parent: business, type: department, name: Sales, keys: {department: [2]}}
+      - {id: dept_ops, parent: business, type: department, name: Operations, keys: {department: [3]}}
+      - {id: dept_fin, parent: business, type: department, name: Finance, keys: {department: [4]}}
+      - {id: dept_cs, parent: business, type: department, name: Customer Support, keys: {department: [5]}}
+      - {id: dept_hr, parent: business, type: department, name: Human Resources, keys: {department: [6]}}
+    memberships:
+      - {user: emp.engineering, unit: dept_eng, role: member}
+      - {user: lead.operations, unit: dept_ops, role: member}

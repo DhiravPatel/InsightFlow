@@ -1,0 +1,132 @@
+# Manufacturing fixture (XVI.MFG "Fixture specification"; FX-01..04), declarative engine.
+# A production order runs on one primary machine; its shift logs inherit it, so order- and
+# log-level metrics reach machine, line and plant consistently. Output follows run time and the
+# machine's ideal cycle time, so availability x performance x quality (OEE) is consistent.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 900, small: 90000, medium: 900000}   # production orders
+  seasonality: {weekday: {6: 0.4}, month_end: 1.08, growth: 0.1, festivals: {2025-10-20: 0.3, 2025-10-21: 0.5}}
+  tables:
+    lines:
+      key: line_id
+      columns: [line_id, line_name, plant_name]
+      rows:
+        - [1, Press Line 1, Pune Plant]
+        - [2, Assembly Line 2, Pune Plant]
+        - [3, Machining Line 3, Chennai Plant]
+        - [4, Paint Line 4, Chennai Plant]
+        - [5, Welding Line 5, Sanand Plant]
+        - [6, Packing Line 6, Sanand Plant]
+    machines:
+      key: machine_id
+      columns: [machine_id, name, line_id, ideal_cycle_sec]
+      rows:
+        - [1, Press P-101, 1, 18]
+        - [2, Press P-102, 1, 20]
+        - [3, Robot A-201, 2, 30]
+        - [4, Robot A-202, 2, 28]
+        - [5, CNC M-301, 3, 45]
+        - [6, CNC M-302, 3, 40]
+        - [7, Paint Booth B-401, 4, 25]
+        - [8, Oven B-402, 4, 24]
+        - [9, Welder W-501, 5, 35]
+        - [10, Welder W-502, 5, 33]
+        - [11, Packer K-601, 6, 12]
+        - [12, Packer K-602, 6, 10]
+    shifts:
+      key: shift_id
+      columns: [shift_id, shift_name, starts_at_hour]
+      rows:
+        - [1, Morning, 6]
+        - [2, Evening, 14]
+        - [3, Night, 22]
+    bom:
+      key: bom_id
+      columns: [bom_id, product_name, component, qty_per_unit]
+      rows:
+        - [1, Brake Caliper, Cast housing, 1]
+        - [2, Brake Caliper, Piston, 2]
+        - [3, Door Hinge, Steel strip, 1]
+        - [4, Gear Shaft, Alloy bar, 1]
+        - [5, Exhaust Bracket, Steel sheet, 1]
+        - [6, Seat Frame, Steel tube, 4]
+    production_orders:
+      key: order_id
+      driver: true
+      hours: [6, 22]
+      columns:
+        released_at: {event: true}
+        product_name: {choice: {Brake Caliper: 0.24, Door Hinge: 0.2, Gear Shaft: 0.18, Exhaust Bracket: 0.2, Seat Frame: 0.18}}
+        machine_id: {ref: machines}
+        standard_cost: {money: [85, 640]}
+        planned_end: {after: released_at, days: [2, 5]}
+        completed_at: {after: released_at, days: [1.5, 6.5], null: 0.04}
+        on_time: {expr: "CASE WHEN completed_at IS NOT NULL AND completed_at <= planned_end THEN 1 ELSE 0 END", round: 0}
+        is_test: {flag: 0.004}
+    production_logs:
+      key: log_id
+      parent: production_orders
+      parent_time: released_at
+      per_parent: [2, 3, 3, 4]
+      columns:
+        order_id: {parent: order_id}
+        machine_id: {parent: machine_id}
+        released_at: {parent: released_at}
+        logged_at: {after: released_at, hours: [2, 110]}
+        shift_id: {choice: {1: 0.38, 2: 0.36, 3: 0.26}}
+        line_id: {lookup: machines.line_id, by: machine_id}
+        plant_name: {lookup: lines.plant_name, by: line_id}
+        ideal_cycle_sec: {lookup: machines.ideal_cycle_sec, by: machine_id}
+        planned_min: {const: 450}
+        run_min: {int: [300, 445]}
+        perf: {float: [0.74, 0.96], round: 3}
+        total_qty: {expr: "ROUND(run_min * 60 / ideal_cycle_sec * perf, 0)", round: 0}
+        rej_pct: {float: [0.4, 5.5], round: 2}
+        qty_reject: {expr: "ROUND(total_qty * rej_pct / 100, 0)", round: 0}
+        qty_good: {expr: "total_qty - qty_reject", round: 0}
+    quality_checks:
+      key: check_id
+      parent: production_logs
+      parent_time: logged_at
+      per_parent: [1]
+      columns:
+        log_id: {parent: log_id}
+        line_id: {parent: line_id}
+        checked_at: {parent: logged_at}
+        inspected_qty: {parent: total_qty}
+        fpy_base: {float: [0.86, 0.97], round: 3}
+        # FX-02 FPY spike: Assembly Line 2 runs near-perfect first-pass quality for one week.
+        fpy: {expr: "CASE WHEN line_id = 2 AND checked_at >= '2026-08-10 00:00:00' AND checked_at < '2026-08-17 00:00:00' THEN 0.995 ELSE fpy_base END", round: 3}
+        passed_first_qty: {expr: "ROUND(inspected_qty * fpy, 0)", round: 0}
+    downtime_events:
+      key: downtime_id
+      parent: production_logs
+      parent_time: logged_at
+      per_parent: [0, 0, 0, 1, 1, 2]
+      columns:
+        log_id: {parent: log_id}
+        machine_id: {parent: machine_id}
+        log_time: {parent: logged_at}
+        started_at: {after: log_time, minutes: [0, 420]}
+        stop_category: {choice: {Breakdown: 0.32, Changeover: 0.22, Material shortage: 0.16, Power cut: 0.1, Quality hold: 0.1, Planned maintenance: 0.1}}
+        duration_min: {int: [5, 140]}
+    scrap_logs:
+      key: scrap_id
+      parent: production_logs
+      parent_time: logged_at
+      per_parent: [1]
+      columns:
+        log_id: {parent: log_id}
+        order_id: {parent: order_id}
+        logged_at: {parent: logged_at}
+        qty: {parent: qty_reject}
+        standard_cost: {lookup: production_orders.standard_cost, by: order_id}
+  quality:
+    - {table: production_logs, loaded_at: loaded_at, from: released_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in good units concentrated in one plant for one week (FX-02).
+    - {name: good_units_drop, kind: drop, table: production_logs, column: plant_name,
+       member: Chennai Plant, week: 2026-09-14, pct: [0.18, 0.30],
+       truth: {dimension: plant, member: Chennai Plant}}

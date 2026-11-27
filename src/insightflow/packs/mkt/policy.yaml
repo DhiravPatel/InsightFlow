@@ -1,0 +1,26 @@
+# Eval policy for the marketing pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [performance_executive, channel_lead, performance_manager], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"]}
+    - {roles: [vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, group, channel]
+    scoping_roles: [manager]
+    bindings: [{unit_type: channel, dimension: channel}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: grp_perf, parent: company, type: group, name: Performance}
+      - {id: grp_brand, parent: company, type: group, name: Brand and CRM}
+      - {id: ch_search, parent: grp_perf, type: channel, name: Google Search, keys: {channel: [Google Search]}}
+      - {id: ch_meta, parent: grp_perf, type: channel, name: Meta, keys: {channel: [Meta]}}
+      - {id: ch_youtube, parent: grp_brand, type: channel, name: YouTube, keys: {channel: [YouTube]}}
+      - {id: ch_linkedin, parent: grp_brand, type: channel, name: LinkedIn, keys: {channel: [LinkedIn]}}
+      - {id: ch_email, parent: grp_brand, type: channel, name: Email, keys: {channel: [Email]}}
+    memberships:
+      - {user: exec.search, unit: ch_search, role: member}
+      - {user: lead.meta, unit: ch_meta, role: member}
+      - {user: mgr.performance, unit: grp_perf, role: manager}

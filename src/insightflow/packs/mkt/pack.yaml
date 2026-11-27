@@ -1,0 +1,92 @@
+pack:
+  id: mkt
+  version: 0.1.0
+  title: Marketing
+  spec: XVI.MKT
+  description: Campaigns, spend, impressions, clicks, leads and attributed revenue across channels.
+  # The seven listed reference tables plus campaign_days, a generator scaffold (one row per
+  # campaign per day) that ad_daily_stats hangs off (ADR-045).
+  reference_tables: [campaigns, ad_daily_stats, channels, web_sessions, leads, attribution, email_sends,
+                     campaign_days]
+  default_time_column: ad_daily_stats.stat_date
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [spend, impressions, clicks, ctr, cpc, cpm, leads, cpl, attributed_revenue, roas,
+                     email_open_rate, unsubscribe_rate]
+  helper_metrics: [emails_delivered, email_opens, email_unsubscribes]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [leads]
+    team_lead: [spend, clicks, ctr, cpl]
+    manager: [spend, leads, cpl, roas]
+    vp: [spend, attributed_revenue, roas, cpl]
+    founder: [spend, attributed_revenue, roas]
+    finance: [spend, attributed_revenue]
+  # Channel specialists see their channel; the performance manager sees paid social and search.
+  principals:
+    frontline: {user: exec.search, roles: [performance_executive], keys: [Google Search]}
+    team_lead: {user: lead.meta, roles: [channel_lead], keys: [Meta]}
+    manager: {user: mgr.performance, roles: [performance_manager], keys: [Google Search, Meta]}
+    vp: {user: vp.marketing, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {performance_executive: frontline, channel_lead: team_lead, performance_manager: manager,
+             vp: vp, founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [Google Search, Meta, YouTube, LinkedIn, Email]
+  scope_dimension: channel
+  scope_key: channels.name
+  scope_table: null
+  frequency_source: {default: ad_daily_stats}
+  golden_breakdown: [channel, audience, campaign, geo, creative]
+  anomaly: [campaign, spend_drop]
+  documents:
+    policies:
+      - id: media_plan
+        title: Media plan
+        intro: Applies to every paid channel. The performance manager reviews it monthly.
+        heading: "§1 CPL ceiling"
+        metric: cpl
+        dimension: channel
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the CPL ceiling
+        rule: "Cost per lead of a channel must not exceed {threshold} in any month."
+        sections:
+          - {heading: "§2 Brand safety", text: "Ads never run next to news about accidents or disasters."}
+      - id: media_budget
+        title: Approved media budget
+        heading: "§1 Campaign spend cap"
+        metric: spend
+        dimension: campaign
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the campaign spend cap
+        rule: "Ad spend on a campaign must not exceed {threshold} per campaign per month; spend above the approved budget needs a revised media plan."
+      - id: email_policy
+        title: Email policy
+        heading: "§2 Unsubscribe threshold"
+        metric: unsubscribe_rate
+        dimension: audience
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the unsubscribe threshold
+        rule: "The unsubscribe rate of an audience must not exceed {threshold} in any month; lists above it are paused."
+      - id: performance_policy
+        title: Performance policy
+        heading: "§1 Minimum ROAS"
+        metric: roas
+        dimension: campaign
+        comparator: gte
+        period: month
+        breach: 2
+        ask: the minimum ROAS
+        rule: "ROAS of a campaign must be at least {threshold} each month; campaigns below it are paused."
+    targets:
+      - {metric: spend, period: month, factor: 0.95, comparator: lte}
+      - {metric: attributed_revenue, period: quarter, factor: 1.1}
+      - {metric: roas, period: fiscal_year, factor: 1.05}

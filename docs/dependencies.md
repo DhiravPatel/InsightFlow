@@ -29,6 +29,12 @@ TypeScript: the pnpm workspace has no dependencies yet.
 
 Phase 1 (M1–M5) and Phase 2 (M6–M9) added no dependencies; they use only the core set above plus the stdlib.
 
+Phase 3 (M10–M13) added **no package dependency**. One vendored, test-only data file:
+
+| File | Version | Licence | Used by | Network calls |
+|---|---|---|---|---|
+| `tests/fixtures/vendor/vega-lite-v5.schema.json` (+ `VEGA-LITE-LICENSE.txt`) | Vega-Lite 5.21.0, sha256 `232e45dd9e4c0bee6343980bde40ef0666898a884dde6d244e2647c1e12d26fd` | BSD-3-Clause | `tests/unit/charts/test_charts.py` validates every produced spec offline with `jsonschema` (Draft 7) | none; not shipped in the wheel |
+
 ## Full lockfile report
 
 Generated on 2026-11-26 by `uv run insightflow doctor --licences --format markdown` on macOS

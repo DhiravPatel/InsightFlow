@@ -1,0 +1,95 @@
+pack:
+  id: inv
+  version: 0.1.0
+  title: Inventory and Supply Chain
+  spec: XVI.INV
+  description: Stock positions, movements, purchase orders, suppliers and warehouses.
+  # The eight listed reference tables plus stock_locations (the warehouse x SKU grid that the
+  # weekly snapshots are taken over).
+  reference_tables: [stock_snapshots, stock_movements, purchase_orders, po_lines, suppliers, warehouses,
+                     skus, goods_receipts, stock_locations]
+  default_time_column: stock_movements.moved_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [stock_on_hand_qty, stock_value, days_of_cover, stockout_skus, fill_rate,
+                     inventory_turnover, po_value, supplier_otif, lead_time_days, dead_stock_value,
+                     wastage_value, grn_count]
+  helper_metrics: [dispatched_units, dispatch_days, units_ordered, cogs, snapshot_value_total,
+                   snapshot_dates, lines_due, lines_otif, total_lead_days, received_lines]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [stock_on_hand_qty, grn_count]
+    team_lead: [stockout_skus, wastage_value]
+    manager: [stockout_skus, days_of_cover, fill_rate, supplier_otif]
+    vp: [stock_value, inventory_turnover, fill_rate, dead_stock_value]
+    founder: [stock_value, inventory_turnover, dead_stock_value]
+    finance: [stock_value, po_value, wastage_value]
+  # Warehouse staff and the warehouse lead are scoped to their DC; planning, leadership and
+  # finance are company-wide.
+  principals:
+    frontline: {user: wh.bhiwandi, roles: [warehouse_associate], keys: [1]}
+    team_lead: {user: lead.hoskote, roles: [warehouse_lead], keys: [2]}
+    manager: {user: supply.planner, roles: [supply_manager]}
+    vp: {user: vp.supplychain, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {warehouse_associate: frontline, warehouse_lead: team_lead, supply_manager: manager,
+             vp: vp, founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [1, 2, 3, 4]
+  scope_dimension: warehouse
+  scope_key: warehouses.warehouse_id
+  scope_table: [warehouses, warehouse_id, name]
+  frequency_source: {default: stock_movements, supplier: purchase_orders}
+  golden_breakdown: [warehouse, category, abc_class, sku, supplier]
+  anomaly: [warehouse, stock_drop]
+  documents:
+    policies:
+      - id: replenishment_policy
+        title: Replenishment policy
+        intro: Applies to every ABC class in every warehouse. Planning reviews it each quarter.
+        heading: "§2 Days of cover"
+        metric: days_of_cover
+        dimension: abc_class
+        comparator: gte
+        period: month
+        breach: 1
+        ask: days of cover
+        rule: "Days of cover of an ABC class must be at least {threshold} days each month; below it, planners raise a replenishment order."
+        sections:
+          - {heading: "§3 Safety stock", text: "Safety stock is reviewed before every festival season."}
+      - id: supplier_agreement
+        title: Supplier agreement
+        heading: "Schedule B OTIF"
+        metric: supplier_otif
+        dimension: supplier
+        comparator: gte
+        period: month
+        breach: 2
+        ask: the minimum OTIF
+        rule: "Supplier OTIF must be at least {threshold} each month; below it, the supplier is put on a performance plan."
+      - id: food_safety_sop
+        title: Food safety SOP
+        heading: "§8 Wastage limit"
+        metric: wastage_value
+        dimension: warehouse
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the wastage limit
+        rule: "Wastage value of a warehouse must not exceed {threshold} per warehouse per month."
+      - id: inventory_policy
+        title: Inventory policy
+        heading: "§5 Dead-stock review"
+        metric: dead_stock_value
+        dimension: category
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the dead-stock review limit
+        rule: "Dead stock value of a category must not exceed {threshold} in any month; above it, finance reviews write-offs."
+    targets:
+      - {metric: stock_value, period: month, factor: 0.95, comparator: lte}
+      - {metric: inventory_turnover, period: quarter, factor: 1.1}
+      - {metric: dead_stock_value, period: fiscal_year, factor: 0.9, comparator: lte}

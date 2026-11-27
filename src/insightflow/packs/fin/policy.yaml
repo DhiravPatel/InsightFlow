@@ -1,0 +1,24 @@
+# Eval policy for the finance pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [cc_executive, cc_owner], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [fpa_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, cost_center]
+    scoping_roles: [manager]
+    bindings: [{unit_type: cost_center, dimension: cost_center}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: cc_sales, parent: company, type: cost_center, name: Sales, keys: {cost_center: [Sales]}}
+      - {id: cc_marketing, parent: company, type: cost_center, name: Marketing, keys: {cost_center: [Marketing]}}
+      - {id: cc_operations, parent: company, type: cost_center, name: Operations, keys: {cost_center: [Operations]}}
+      - {id: cc_technology, parent: company, type: cost_center, name: Technology, keys: {cost_center: [Technology]}}
+      - {id: cc_finance, parent: company, type: cost_center, name: Finance, keys: {cost_center: [Finance]}}
+      - {id: cc_hr, parent: company, type: cost_center, name: Human Resources, keys: {cost_center: [Human Resources]}}
+      - {id: cc_admin, parent: company, type: cost_center, name: Administration, keys: {cost_center: [Administration]}}
+    memberships:
+      - {user: exec.marketing, unit: cc_marketing, role: member}
+      - {user: head.operations, unit: cc_operations, role: member}

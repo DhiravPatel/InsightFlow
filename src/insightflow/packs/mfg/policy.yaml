@@ -1,0 +1,20 @@
+# Eval policy for the manufacturing pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [operator, shift_supervisor], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [operations_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, plant]
+    scoping_roles: [manager]
+    bindings: [{unit_type: plant, dimension: plant}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: pl_pune, parent: company, type: plant, name: Pune Plant, keys: {plant: [Pune Plant]}}
+      - {id: pl_chennai, parent: company, type: plant, name: Chennai Plant, keys: {plant: [Chennai Plant]}}
+      - {id: pl_sanand, parent: company, type: plant, name: Sanand Plant, keys: {plant: [Sanand Plant]}}
+    memberships:
+      - {user: op.pune, unit: pl_pune, role: member}
+      - {user: sup.chennai, unit: pl_chennai, role: member}

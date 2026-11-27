@@ -1,0 +1,91 @@
+pack:
+  id: mfg
+  version: 0.1.0
+  title: Manufacturing
+  spec: XVI.MFG
+  description: Production orders, machines, shifts, quality, downtime and OEE for discrete and batch plants.
+  reference_tables: [production_orders, production_logs, machines, lines, shifts, quality_checks,
+                     downtime_events, bom, scrap_logs]
+  default_time_column: production_logs.logged_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [good_units, total_units, scrap_rate, first_pass_yield, downtime_minutes, availability,
+                     performance, quality, oee, mtbf_hours, mttr_minutes, schedule_adherence, scrap_cost]
+  helper_metrics: [reject_units, inspected_units, first_pass_units, run_minutes, planned_minutes,
+                   ideal_minutes, failures, repair_minutes, run_hours, orders_due, orders_on_time]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [good_units, scrap_rate]
+    team_lead: [good_units, downtime_minutes, scrap_rate, oee]
+    manager: [oee, downtime_minutes, first_pass_yield, schedule_adherence]
+    vp: [oee, schedule_adherence, scrap_cost, mtbf_hours]
+    founder: [good_units, oee, scrap_cost]
+    finance: [scrap_cost, good_units]
+  # Shop-floor roles are scoped to their plant; management and finance are company-wide.
+  principals:
+    frontline: {user: op.pune, roles: [operator], keys: [Pune Plant]}
+    team_lead: {user: sup.chennai, roles: [shift_supervisor], keys: [Chennai Plant]}
+    manager: {user: plant.head, roles: [operations_manager]}
+    vp: {user: vp.manufacturing, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {operator: frontline, shift_supervisor: team_lead, operations_manager: manager, vp: vp,
+             founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [Pune Plant, Chennai Plant, Sanand Plant]
+  scope_dimension: plant
+  scope_key: lines.plant_name
+  scope_table: null
+  frequency_source: {default: production_logs, downtime_reason: downtime_events}
+  golden_breakdown: [plant, line, machine, shift, product, downtime_reason]
+  anomaly: [plant, good_units_drop]
+  documents:
+    policies:
+      - id: quality_manual
+        title: Quality manual
+        intro: Applies to every production line in every shift.
+        heading: "§4 Scrap rate ceiling"
+        metric: scrap_rate
+        dimension: line
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the scrap rate ceiling
+        rule: "The scrap rate of a line must not exceed {threshold} in any month; above it, the line runs a containment review."
+        sections:
+          - {heading: "§5 First article inspection", text: "Every new die setup gets a first article inspection before release."}
+      - id: maintenance_sop
+        title: Maintenance SOP
+        heading: "§2 Downtime RCA trigger"
+        metric: downtime_minutes
+        dimension: machine
+        comparator: lte
+        period: day
+        breach: 2
+        ask: the downtime RCA trigger
+        rule: "Downtime of a machine must not exceed {threshold} minutes in a single day; beyond it, a root cause analysis is mandatory."
+      - id: plant_targets
+        title: Plant targets
+        heading: "§1 OEE floor"
+        metric: oee
+        dimension: plant
+        comparator: gte
+        period: month
+        breach: 1
+        ask: the OEE floor
+        rule: "OEE of a plant must be at least {threshold} each month."
+      - id: maintenance_sla
+        title: Maintenance SLA
+        heading: "§3 Repair time limit"
+        metric: mttr_minutes
+        dimension: machine
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the repair time limit
+        rule: "Mean time to repair of a machine must not exceed {threshold} minutes in any month."
+    targets:
+      - {metric: good_units, period: month, factor: 1.05}
+      - {metric: oee, period: quarter, factor: 1.03}
+      - {metric: scrap_cost, period: fiscal_year, factor: 0.9, comparator: lte}

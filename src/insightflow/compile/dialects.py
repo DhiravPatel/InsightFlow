@@ -65,6 +65,54 @@ def bucket(
     return tree.transform(sub)
 
 
+def shift_days(dialect: Dialect, column: exp.Expr, days: int) -> exp.Expr:
+    """``column`` moved forward by ``days`` (validated int), so last year's rows fall into this
+    year's period buckets (like-for-like comparisons)."""
+    if not isinstance(days, int) or not 0 < days <= 3660:
+        raise CompileError("invalid time shift", code="IF-COMPILE-TIME")
+    if dialect == "sqlite":
+        tree = parse_one(f"datetime(__c, '+{days} days')", read="sqlite")
+    elif dialect == "duckdb":
+        tree = parse_one(f"__c + INTERVAL {days} DAY", read="duckdb")
+    else:
+        raise CompileError(
+            f"dialect {dialect!r} is not supported yet", code="IF-COMPILE-UNSUPPORTED"
+        )
+
+    def sub(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column) and node.name == "__c" and not node.table:
+            return column.copy()
+        return node
+
+    return tree.transform(sub)
+
+
+_PER_DAY = {"days": 1, "hours": 24, "minutes": 1440}
+
+
+def duration(dialect: Dialect, start: exp.Expr, end: exp.Expr, unit: str) -> exp.Expr:
+    """``end - start`` in ``unit`` as a float (NULL when either side is NULL)."""
+    k = _PER_DAY.get(unit)
+    if k is None:
+        raise CompileError(f"unknown duration unit {unit!r}", code="IF-COMPILE-TIME")
+    if dialect == "sqlite":
+        text = f"(julianday(__b) - julianday(__a)) * {k}"
+    elif dialect == "duckdb":
+        text = f"(epoch(CAST(__b AS TIMESTAMP)) - epoch(CAST(__a AS TIMESTAMP))) / {86400 / k}"
+    else:
+        raise CompileError(
+            f"dialect {dialect!r} is not supported yet", code="IF-COMPILE-UNSUPPORTED"
+        )
+    tree = parse_one(text, read=dialect)
+
+    def sub(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column) and not node.table and node.name in ("__a", "__b"):
+            return (start if node.name == "__a" else end).copy()
+        return node
+
+    return tree.transform(sub)
+
+
 def float_type(dialect: Dialect) -> exp.DataType:
     return exp.DataType.build("REAL" if dialect == "sqlite" else "DOUBLE", dialect=dialect)
 

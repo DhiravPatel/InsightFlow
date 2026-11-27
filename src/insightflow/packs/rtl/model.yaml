@@ -1,0 +1,387 @@
+# Retail and POS pack (XVI.RTL) - semantic model template over the reference tables.
+# Drafts until approved (IF-SYS-113-V03). Helper metrics (gross_sales, promo_sales,
+# member_sales) exist only to express the pack's ratio templates; see pack.yaml.
+semantic_model: {id: pack_rtl, version: 1}
+entities:
+  - {id: transactions, table: transactions, key: txn_id, grain: one row per till transaction}
+  - {id: transaction_lines, table: transaction_lines, key: line_id, grain: one row per basket line}
+  - {id: skus, table: skus, key: sku_id}
+  - {id: brands, table: brands, key: brand_id}
+  - {id: stores, table: stores, key: store_id}
+  - {id: promotions, table: promotions, key: promo_id}
+  - {id: returns, table: returns, key: return_id, grain: one row per returned line}
+  - {id: loyalty_members, table: loyalty_members, key: member_id}
+  - {id: store_traffic, table: store_traffic, key: traffic_id, grain: one row per store per day}
+  - {id: stock_counts, table: stock_counts, key: count_id, grain: one row per store-sku stock count}
+joins:
+  - {id: txns_stores, left: transactions.store_id, right: stores.store_id, cardinality: many_to_one, status: approved}
+  - {id: txns_members, left: transactions.member_id, right: loyalty_members.member_id, cardinality: many_to_one, status: approved}
+  - {id: members_stores, left: loyalty_members.home_store_id, right: stores.store_id, cardinality: many_to_one, status: approved}
+  - {id: lines_txns, left: transaction_lines.txn_id, right: transactions.txn_id, cardinality: many_to_one, status: approved}
+  - {id: lines_skus, left: transaction_lines.sku_id, right: skus.sku_id, cardinality: many_to_one, status: approved}
+  - {id: lines_promos, left: transaction_lines.promo_id, right: promotions.promo_id, cardinality: many_to_one, status: approved}
+  - {id: skus_brands, left: skus.brand_id, right: brands.brand_id, cardinality: many_to_one, status: approved}
+  - {id: returns_lines, left: returns.line_id, right: transaction_lines.line_id, cardinality: many_to_one, status: approved}
+  - {id: traffic_stores, left: store_traffic.store_id, right: stores.store_id, cardinality: many_to_one, status: approved}
+  - {id: counts_stores, left: stock_counts.store_id, right: stores.store_id, cardinality: many_to_one, status: approved}
+  - {id: counts_skus, left: stock_counts.sku_id, right: skus.sku_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: gross_sales
+    label: Gross sales
+    synonyms: [sales before returns, gross revenue]
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: return_amount
+    label: Returns value
+    synonyms: [refunds, returns]
+    owner: finance_owner
+    type: sum
+    entity: returns
+    expression: returns.amount
+    time: {column: returns.returned_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: net_sales
+    label: Net sales
+    synonyms: [revenue, turnover, sales, growth]
+    owner: finance_owner
+    type: derived
+    expression: gross_sales - return_amount
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false  # truly additive, but lint ACC-M23 treats every derived metric as non-additive (ADR-025)
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: transactions
+    label: Transactions
+    synonyms: [bills, baskets, invoices]
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: transactions.txn_id
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: units_sold
+    label: Units sold
+    synonyms: [quantity, pieces sold, sales]
+    owner: ops_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.qty
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: quantity
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: atv
+    label: Average transaction value
+    synonyms: [basket value, ATV, average bill]
+    owner: finance_owner
+    type: ratio
+    numerator: net_sales
+    denominator: transactions
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+  - id: upt
+    label: Units per transaction
+    synonyms: [UPT, basket size]
+    owner: ops_owner
+    type: ratio
+    numerator: units_sold
+    denominator: transactions
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: gross_margin
+    label: Gross margin
+    synonyms: [GM, margin]
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount - transaction_lines.cost_amount
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: gross_margin_pct
+    label: Gross margin %
+    synonyms: ["margin %", "GM%", margin]
+    owner: finance_owner
+    type: derived
+    expression: gross_margin / net_sales * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: -100, max: 100}
+  - id: return_rate
+    label: Return rate
+    synonyms: [refund rate]
+    owner: ops_owner
+    type: derived
+    expression: return_amount / gross_sales * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: footfall
+    label: Footfall
+    synonyms: [visitors, walk-ins, traffic]
+    owner: ops_owner
+    type: sum
+    entity: store_traffic
+    expression: store_traffic.entries
+    time: {column: store_traffic.traffic_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: conversion_rate
+    label: Store conversion
+    synonyms: [conversion, walk-in conversion]
+    owner: ops_owner
+    type: derived
+    expression: transactions / footfall * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: promo_sales
+    label: Promotional sales
+    owner: marketing_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount
+    filters: ["transaction_lines.promo_id IS NOT NULL", "transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: promo_sales_share
+    label: Promotional sales share
+    synonyms: [promo share, "offer sales %"]
+    owner: marketing_owner
+    type: derived
+    expression: promo_sales / net_sales * 100
+    unit: percent
+    direction: neutral
+    additive: false
+  - id: markdown_amount
+    label: Markdown amount
+    synonyms: [markdowns, price cuts]
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: (transaction_lines.list_price - transaction_lines.sold_price) * transaction_lines.qty
+    filters: ["transaction_lines.is_markdown = true", "transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: member_sales
+    label: Loyalty member sales
+    owner: marketing_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount
+    filters: ["transactions.member_id IS NOT NULL", "transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: loyalty_sales_share
+    label: Loyalty member sales share
+    synonyms: [member share, loyalty contribution]
+    owner: marketing_owner
+    type: derived
+    expression: member_sales / net_sales * 100
+    unit: percent
+    direction: up_good
+    additive: false
+  - id: new_members
+    label: New loyalty members
+    synonyms: [enrolments, sign-ups]
+    owner: marketing_owner
+    type: count_distinct
+    entity: loyalty_members
+    distinct_key: loyalty_members.member_id
+    time: {column: loyalty_members.enrolled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: shrinkage_value
+    label: Shrinkage value
+    synonyms: [shrink, stock loss, pilferage]
+    owner: ops_owner
+    type: sum
+    entity: stock_counts
+    expression: (stock_counts.book_qty - stock_counts.physical_qty) * stock_counts.unit_cost
+    time: {column: stock_counts.counted_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  # Selling area of the stores that sold in the period, one value per store (ADR-039).
+  - id: store_area
+    label: Selling area
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: stores.area_sqft
+    per_entity: {keys: [transactions.store_id]}
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: quantity
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0}
+  - id: sales_per_sqft
+    label: Sales per sq ft
+    description: Net sales / selling area of the stores that sold in the period.
+    synonyms: [sales density, SPSF, sales per sq ft, sales per square foot]
+    owner: finance_owner
+    type: ratio
+    numerator: net_sales
+    denominator: store_area
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  # Like-for-like: stores open >= 13 months before the period; last year = 364 days earlier
+  # (same weekday), so weekly and daily buckets line up (ADR-039).
+  - id: lfl_gross_sales
+    label: Like-for-like gross sales
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    cohort: {column: stores.opened_on, months_before_window: 13}
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: lfl_gross_sales_ly
+    label: Like-for-like gross sales, last year
+    owner: finance_owner
+    type: sum
+    entity: transaction_lines
+    expression: transaction_lines.net_amount
+    filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
+    cohort: {column: stores.opened_on, months_before_window: 13}
+    time_shift_days: 364
+    time: {column: transactions.txn_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: lfl_returns
+    label: Like-for-like returns
+    owner: finance_owner
+    type: sum
+    entity: returns
+    expression: returns.amount
+    cohort: {column: stores.opened_on, months_before_window: 13}
+    time: {column: returns.returned_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  - id: lfl_returns_ly
+    label: Like-for-like returns, last year
+    owner: finance_owner
+    type: sum
+    entity: returns
+    expression: returns.amount
+    cohort: {column: stores.opened_on, months_before_window: 13}
+    time_shift_days: 364
+    time: {column: returns.returned_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  - id: lfl_net_sales
+    label: Like-for-like net sales
+    owner: finance_owner
+    type: derived
+    expression: lfl_gross_sales - lfl_returns
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+  - id: lfl_net_sales_ly
+    label: Like-for-like net sales, last year
+    owner: finance_owner
+    type: derived
+    expression: lfl_gross_sales_ly - lfl_returns_ly
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+  - id: like_for_like_growth
+    label: Like-for-like sales growth
+    synonyms: [LFL, same-store sales growth, SSSG, like-for-like growth, like-for-like sales, growth]
+    owner: ops_owner
+    type: derived
+    expression: (lfl_net_sales / lfl_net_sales_ly - 1) * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: -100, max: 1000}
+dimensions:
+  - {id: store, label: Store, column: stores.store_name, key: stores.store_id, synonyms: [outlet, branch, shop, dukaan], indexable: true, org_binding: store}
+  - {id: sku, label: SKU, column: skus.sku_name, key: skus.sku_id, synonyms: [product, article, item], indexable: true, high_cardinality: true}
+  - {id: brand, label: Brand, column: brands.brand_name, synonyms: [label, make], indexable: true}
+  - {id: department, label: Department, column: skus.department, synonyms: [dept, section], indexable: true}
+  - {id: region, label: Region, column: stores.region, synonyms: [zone, area], indexable: true}
+  - {id: promotion, label: Promotion, column: promotions.promo_name, synonyms: [offer, scheme, deal, promo], indexable: true}
+  - {id: cashier, label: Cashier, column: transactions.cashier_name, synonyms: [till operator], indexable: true, high_cardinality: true}
+glossary:
+  - {term: revenue, maps_to: {metric: net_sales}}
+ambiguous_terms: [sales, margin, growth]  # GC-RTL-0154

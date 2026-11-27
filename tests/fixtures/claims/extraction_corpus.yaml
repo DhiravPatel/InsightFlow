@@ -1,0 +1,74 @@
+# Hand-labelled claim-extraction corpus (M10 exit: extraction recall, target >= 99.5%).
+# Each case lists every numeric claim a reader would take from the text, as plain decimals.
+# Dates are labelled separately. Written by hand for this repo; not drawn from the spec.
+cases:
+  - {text: "Net sales: ₹8,01,657.81 (previous month: 2026-09-01 to 2026-10-01).", numbers: ["801657.81"], dates: ["2026-09-01", "2026-10-01"]}
+  - {text: "Orders by period: 14 periods; latest 2026-09-28: 71; highest 2026-08-24: 186.", numbers: ["14", "71", "186"], dates: ["2026-09-28", "2026-08-24"]}
+  - {text: "Net sales: ₹3,68,400.57 vs ₹3,90,783.03, -5.7%.", numbers: ["368400.57", "390783.03", "-5.7"]}
+  - {text: "Revenue was $1,234,567.89 last quarter.", numbers: ["1234567.89"]}
+  - {text: "Discount fell 2.3 pts to 11.4%.", numbers: ["2.3", "11.4"]}
+  - {text: "Margin changed by −4.2% month on month.", numbers: ["-4.2"]}
+  - {text: "Sales crossed 2.5 lakh on Saturday.", numbers: ["250000"]}
+  - {text: "Annual revenue is 1.2 crore.", numbers: ["12000000"]}
+  - {text: "We sold 50k units.", numbers: ["50000"]}
+  - {text: "Footfall was 3 thousand people.", numbers: ["3000"]}
+  - {text: "Inventory value is Rs. 45,000.", numbers: ["45000"]}
+  - {text: "Inventory value is Rs 45,000 today.", numbers: ["45000"]}
+  - {text: "Spend was INR 12,500 this week.", numbers: ["12500"]}
+  - {text: "ARR reached 3.4 million.", numbers: ["3400000"]}
+  - {text: "GMV hit 1.1 billion.", numbers: ["1100000000"]}
+  - {text: "GMV hit 1.1 bn.", numbers: ["1100000000"]}
+  - {text: "Cash is ₹4.75 Cr.", numbers: ["47500000"]}
+  - {text: "Cash is ₹4.75L.", numbers: ["475000"]}
+  - {text: "Top 3 outlets: Powai ₹1,72,570.57, Indiranagar ₹1,71,879.83, Baner ₹1,62,119.66.", numbers: ["3", "172570.57", "171879.83", "162119.66"]}
+  - {text: "Average order value: highest Indiranagar ₹1,153.56, lowest Powai ₹1,027.21.", numbers: ["1153.56", "1027.21"]}
+  - {text: "9 city values; highest Mumbai 105, lowest Pune 40.", numbers: ["9", "105", "40"]}
+  - {text: "Showing the first 20 of 149 rows; all rows are in the data.", numbers: ["20", "149"]}
+  - {text: "Largest increase Bandra ₹31,017.84 (+45.5%); largest decrease Baner ₹-2,100.00 (-3.1%).", numbers: ["31017.84", "45.5", "-2100.00", "-3.1"]}
+  - {text: "Conversion was 12 percent.", numbers: ["12"]}
+  - {text: "Returns rose +8%.", numbers: ["8"]}
+  - {text: "Stores 10-20 were audited.", numbers: ["10", "20"]}
+  - {text: "Scores ranged 10–20 across regions.", numbers: ["10", "20"]}
+  - {text: "Churn was 0.8% in Q3.", numbers: ["0.8"]}
+  - {text: "FY2026 revenue was ₹10.", numbers: ["10"]}
+  - {text: "Store n1 is closed.", numbers: []}
+  - {text: "SKU A12 sold out.", numbers: []}
+  - {text: "Version v1 of the metric.", numbers: []}
+  - {text: "Ticket size was 1,000.", numbers: ["1000"]}
+  - {text: "Ticket size was 1000.", numbers: ["1000"]}
+  - {text: "Ticket size was 1000.50 on average.", numbers: ["1000.50"]}
+  - {text: "Units: 12,34,567.", numbers: ["1234567"]}
+  - {text: "Units: 1,234,567.", numbers: ["1234567"]}
+  - {text: "Only 7 cancelled orders last month.", numbers: ["7"]}
+  - {text: "Share rose by 1.5 pt.", numbers: ["1.5"]}
+  - {text: "AOV was ₹ 950 at lunch.", numbers: ["950"]}
+  - {text: "AOV was $ 12.40 at lunch.", numbers: ["12.40"]}
+  - {text: "Net sales: ₹0.00 (no settled bills).", numbers: ["0.00"]}
+  - {text: "Delta was 0.", numbers: ["0"]}
+  - {text: "Five outlets reported late.", numbers: ["5"]}
+  - {text: "Three stores missed target and twelve met it.", numbers: ["3", "12"]}
+  - {text: "Twenty orders were refunded.", numbers: ["20"]}
+  - {text: "The second week was busiest.", numbers: []}
+  - {text: "Orders rose 1.2x over the period.", numbers: ["1.2"]}
+  - {text: "It was the 2nd best week.", numbers: ["2"]}
+  - {text: "Revenue of 1.5M was booked.", numbers: ["1500000"]}
+  - {text: "Revenue of 2.4 mn was booked.", numbers: ["2400000"]}
+  - {text: "Lakhs: 3 lakhs of stock.", numbers: ["300000"]}
+  - {text: "About 2 lac rupees.", numbers: ["200000"]}
+  - {text: "Spent 4 crores on rent.", numbers: ["40000000"]}
+  - {text: "Weekly orders (2 weeks ago: 2026-09-28 to 2026-10-05): 71.", numbers: ["2", "71"], dates: ["2026-09-28", "2026-10-05"]}
+  - {text: "Net sales (12 months ending with the current month: 2025-11-01 to 2026-11-01): ₹7,11,191.88.", numbers: ["12", "711191.88"], dates: ["2025-11-01", "2026-11-01"]}
+  - {text: "Month-to-date: 2026-10-01 to 2026-10-15 12:00.", numbers: [], dates: ["2026-10-01", "2026-10-15 12:00"]}
+  - {text: "Outlet ke hisaab se Net sales (pichhle mahine: 2026-09-01 se 2026-10-01 tak): sabse zyada Powai ₹1,72,570.57.", numbers: ["172570.57"], dates: ["2026-09-01", "2026-10-01"]}
+  - {text: "Net sales: ₹8,01,657.81 (पिछले महीने: 2026-09-01 से 2026-10-01 तक).", numbers: ["801657.81"], dates: ["2026-09-01", "2026-10-01"]}
+  - {text: "Line chart of Net sales, 5 series over 30 periods; in the latest period 2026-09-30 the highest is Powai at ₹8,834.09.", numbers: ["5", "30", "8834.09"], dates: ["2026-09-30"]}
+  - {text: "Headline number: Net sales ₹3,68,400.57 against ₹3,90,783.03, a change of -5.7%.", numbers: ["368400.57", "390783.03", "-5.7"]}
+  - {text: "Grouped bar chart of Net sales for 5 members, current period against the comparison period.", numbers: ["5"]}
+  - {text: "Definition: Net sales v1 = sum of bills.sub_total - bills.discount_amount.", numbers: []}
+  - {text: "Query A: metrics orders; by daypart; window previous month: 2026-09-01 to 2026-10-01; limit 3.", numbers: ["3"], dates: ["2026-09-01", "2026-10-01"]}
+  - {text: "30% of orders has a blank channel.", numbers: ["30"]}
+  - {text: "Data is 4.5 h old (SLA PT2H).", numbers: ["4.5"]}
+  - {text: "Repeat rate was 23.45 %.", numbers: ["23.45"]}
+  - {text: "Sales were ₹1,00,000 and costs ₹40,000, leaving ₹60,000.", numbers: ["100000", "40000", "60000"]}
+  - {text: "Up from 98 to 104 orders.", numbers: ["98", "104"]}
+  - {text: "One outlet (Bandra) dropped.", numbers: ["1"]}

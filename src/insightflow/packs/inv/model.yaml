@@ -1,0 +1,327 @@
+# Inventory and Supply Chain pack (XVI.INV) - semantic model template. Drafts until approved
+# (IF-SYS-113-V03). Stock metrics read the latest weekly snapshot before the as-of instant.
+semantic_model: {id: pack_inv, version: 1}
+entities:
+  - {id: stock_snapshots, table: stock_snapshots, key: snapshot_id, grain: one row per warehouse x SKU per snapshot date}
+  - {id: stock_locations, table: stock_locations, key: location_id}
+  - {id: stock_movements, table: stock_movements, key: movement_id, grain: one row per stock movement}
+  - {id: purchase_orders, table: purchase_orders, key: po_id}
+  - {id: po_lines, table: po_lines, key: po_line_id, grain: one row per PO line}
+  - {id: suppliers, table: suppliers, key: supplier_id}
+  - {id: warehouses, table: warehouses, key: warehouse_id}
+  - {id: skus, table: skus, key: sku_id}
+  - {id: goods_receipts, table: goods_receipts, key: goods_receipt_id}
+joins:
+  - {id: snapshots_warehouses, left: stock_snapshots.warehouse_id, right: warehouses.warehouse_id, cardinality: many_to_one, status: approved}
+  - {id: snapshots_skus, left: stock_snapshots.sku_id, right: skus.sku_id, cardinality: many_to_one, status: approved}
+  - {id: snapshots_locations, left: stock_snapshots.location_id, right: stock_locations.location_id, cardinality: many_to_one, status: approved}
+  - {id: movements_warehouses, left: stock_movements.warehouse_id, right: warehouses.warehouse_id, cardinality: many_to_one, status: approved}
+  - {id: movements_skus, left: stock_movements.sku_id, right: skus.sku_id, cardinality: many_to_one, status: approved}
+  - {id: pos_suppliers, left: purchase_orders.supplier_id, right: suppliers.supplier_id, cardinality: many_to_one, status: approved}
+  - {id: pos_warehouses, left: purchase_orders.warehouse_id, right: warehouses.warehouse_id, cardinality: many_to_one, status: approved}
+  - {id: lines_pos, left: po_lines.po_id, right: purchase_orders.po_id, cardinality: many_to_one, status: approved}
+  - {id: lines_skus, left: po_lines.sku_id, right: skus.sku_id, cardinality: many_to_one, status: approved}
+  # Primary supplier of each SKU (stock and movements by supplier); PO metrics reach the PO's
+  # own supplier first (shorter tie-broken path through purchase_orders).
+  - {id: skus_suppliers, left: skus.supplier_id, right: suppliers.supplier_id, cardinality: many_to_one, status: approved}
+  - {id: grns_lines, left: goods_receipts.po_line_id, right: po_lines.po_line_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: stock_on_hand_qty
+    label: Stock on hand (units)
+    synonyms: [stock, inventory, maal kitna hai, stock on hand, units on hand]
+    owner: ops_owner
+    type: sum
+    entity: stock_snapshots
+    expression: stock_snapshots.qty
+    snapshot: {valid_from: stock_snapshots.snapshot_date, valid_to: stock_snapshots.next_snapshot_at}
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager]
+  - id: stock_value
+    label: Stock value
+    synonyms: [inventory value, stock]
+    owner: finance_owner
+    type: sum
+    entity: stock_snapshots
+    expression: stock_snapshots.stock_value
+    snapshot: {valid_from: stock_snapshots.snapshot_date, valid_to: stock_snapshots.next_snapshot_at}
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [vp, founder, finance]
+  - id: dispatched_units
+    label: Dispatched units
+    owner: ops_owner
+    type: sum
+    entity: stock_movements
+    expression: stock_movements.qty
+    filters: ["stock_movements.movement_type = 'dispatch'", "stock_movements.is_test = false", "stock_movements.is_duplicate = false"]
+    time: {column: stock_movements.moved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: dispatch_days
+    label: Days with dispatches
+    owner: ops_owner
+    type: count
+    entity: stock_movements
+    per_entity: {keys: [stock_movements.movement_type], per_day: true}
+    filters: ["stock_movements.movement_type = 'dispatch'", "stock_movements.is_test = false", "stock_movements.is_duplicate = false"]
+    time: {column: stock_movements.moved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: days_of_cover
+    label: Days of cover
+    description: >-
+      Stock on hand at the end of the period divided by the average daily dispatch over the
+      days of the period that had dispatches (the card's 28-day trailing average is not
+      expressible as one window; this uses the requested period instead).
+    synonyms: [DOC, days of inventory]
+    owner: ops_owner
+    type: derived
+    expression: stock_on_hand_qty * dispatch_days / dispatched_units
+    unit: duration
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0, max: 1000}
+  - id: stockout_skus
+    label: Stock-out SKUs
+    description: SKU-warehouse locations with zero stock and open demand on the latest snapshot.
+    synonyms: [out of stock, OOS, stockouts]
+    owner: ops_owner
+    type: count_distinct
+    entity: stock_snapshots
+    distinct_key: stock_snapshots.location_id
+    snapshot: {valid_from: stock_snapshots.snapshot_date, valid_to: stock_snapshots.next_snapshot_at}
+    filters: ["stock_snapshots.qty = 0", "stock_snapshots.has_demand = true"]
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: units_ordered
+    label: Units ordered
+    owner: ops_owner
+    type: sum
+    entity: stock_movements
+    expression: stock_movements.qty_ordered
+    filters: ["stock_movements.movement_type = 'dispatch'", "stock_movements.is_test = false", "stock_movements.is_duplicate = false"]
+    time: {column: stock_movements.moved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: fill_rate
+    label: Fill rate
+    synonyms: [order fill rate]
+    owner: ops_owner
+    type: derived
+    expression: dispatched_units / units_ordered * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: cogs
+    label: Cost of goods dispatched
+    owner: finance_owner
+    type: sum
+    entity: stock_movements
+    expression: stock_movements.movement_value
+    filters: ["stock_movements.movement_type = 'dispatch'", "stock_movements.is_test = false", "stock_movements.is_duplicate = false"]
+    time: {column: stock_movements.moved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+  - id: snapshot_value_total
+    label: Stock value summed over snapshots
+    owner: finance_owner
+    type: sum
+    entity: stock_snapshots
+    expression: stock_snapshots.stock_value
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+  - id: snapshot_dates
+    label: Snapshots in the period
+    owner: finance_owner
+    type: count_distinct
+    entity: stock_snapshots
+    distinct_key: stock_snapshots.snapshot_date
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: inventory_turnover
+    label: Inventory turnover
+    description: >-
+      Cost of goods dispatched in the period divided by the average stock value over the
+      period's weekly snapshots (turns in the period, not annualized).
+    synonyms: [stock turns, inventory turns]
+    owner: finance_owner
+    type: derived
+    expression: cogs * snapshot_dates / snapshot_value_total
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: po_value
+    label: Purchase order value
+    synonyms: [purchases, PO amount, PO value]
+    owner: finance_owner
+    type: sum
+    entity: po_lines
+    expression: po_lines.qty * po_lines.price
+    filters: ["purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false"]
+    time: {column: purchase_orders.po_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: lines_due
+    label: PO lines due
+    owner: procurement_owner
+    type: count_distinct
+    entity: po_lines
+    distinct_key: po_lines.po_line_id
+    filters: ["purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false"]
+    time: {column: po_lines.due_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: lines_otif
+    label: PO lines on time in full
+    owner: procurement_owner
+    type: count_distinct
+    entity: po_lines
+    distinct_key: po_lines.po_line_id
+    filters: ["purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false",
+              "po_lines.received_at IS NOT NULL", "po_lines.received_at <= po_lines.due_date",
+              "po_lines.qty_received >= po_lines.qty"]
+    time: {column: po_lines.due_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: supplier_otif
+    label: Supplier OTIF
+    synonyms: [on time in full, OTIF, delays]
+    owner: procurement_owner
+    type: derived
+    expression: lines_otif / lines_due * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: total_lead_days
+    label: Lead days of received lines
+    owner: procurement_owner
+    type: sum
+    entity: po_lines
+    duration: {start: po_lines.po_date, end: po_lines.received_at, unit: days}
+    filters: ["po_lines.received_at IS NOT NULL", "purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false"]
+    time: {column: purchase_orders.po_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+  - id: received_lines
+    label: Received PO lines
+    owner: procurement_owner
+    type: count_distinct
+    entity: po_lines
+    distinct_key: po_lines.po_line_id
+    filters: ["po_lines.received_at IS NOT NULL", "purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false"]
+    time: {column: purchase_orders.po_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  # AVG(receipt_date - po_date) = total lead days / received lines: same value, decomposable.
+  - id: lead_time_days
+    label: Supplier lead time (days)
+    synonyms: [lead time, delays, supplier lead time, supplier lead time days]
+    owner: procurement_owner
+    type: derived
+    expression: total_lead_days / received_lines
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 120}
+  - id: dead_stock_value
+    label: Dead stock value
+    description: >-
+      Stock value on the latest snapshot of locations whose warehouse-system days-since-last-
+      movement field is 180 or more.
+    synonyms: [non-moving stock, slow movers, dead stock]
+    owner: finance_owner
+    type: sum
+    entity: stock_snapshots
+    expression: stock_snapshots.stock_value
+    snapshot: {valid_from: stock_snapshots.snapshot_date, valid_to: stock_snapshots.next_snapshot_at}
+    filters: ["stock_snapshots.days_since_move >= 180"]
+    time: {column: stock_snapshots.snapshot_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: wastage_value
+    label: Wastage value
+    synonyms: [spoilage, expiry loss, wastage]
+    owner: ops_owner
+    type: sum
+    entity: stock_movements
+    expression: stock_movements.movement_value
+    filters: ["stock_movements.movement_type = 'wastage'", "stock_movements.is_test = false", "stock_movements.is_duplicate = false"]
+    time: {column: stock_movements.moved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: grn_count
+    label: Goods receipts
+    synonyms: [GRNs, inwards, GRN count]
+    owner: ops_owner
+    type: count_distinct
+    entity: goods_receipts
+    distinct_key: goods_receipts.goods_receipt_id
+    filters: ["purchase_orders.is_test = false"]
+    time: {column: goods_receipts.received_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: warehouse, label: Warehouse, column: warehouses.name, key: warehouses.warehouse_id, synonyms: [godown, DC, location], indexable: true, org_binding: warehouse}
+  - {id: sku, label: SKU, column: skus.sku_name, key: skus.sku_id, synonyms: [item, material, maal], indexable: true, high_cardinality: true}
+  - {id: supplier, label: Supplier, column: suppliers.name, key: suppliers.supplier_id, synonyms: [vendor], indexable: true}
+  - {id: category, label: Category, column: skus.category, synonyms: [group], indexable: true}
+  - {id: abc_class, label: ABC class, column: skus.abc_class, synonyms: [velocity class], indexable: true}
+ambiguous_terms: [stock, delays]

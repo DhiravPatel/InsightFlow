@@ -205,3 +205,56 @@ def app(tmp_path: _Path, rst: Any, rst_yaml: str) -> _Iterator[App]:
     a = App(tmp_path, rst, rst_yaml)
     yield a
     a.client.close()
+
+
+# --- shared Phase 3 fixtures (packs and eval) ---------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def rst_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("rst"), tmp_path_factory.mktemp("pack_rst"))
+    yield env
+    env.close()
+
+
+@pytest.fixture(scope="session")
+def rtl_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("rtl"), tmp_path_factory.mktemp("pack_rtl"))
+    yield env
+    env.close()
+
+
+@pytest.fixture(scope="session")
+def ecm_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("ecm"), tmp_path_factory.mktemp("pack_ecm"))
+    yield env
+    env.close()
+
+
+@pytest.fixture(scope="session")
+def sas_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("sas"), tmp_path_factory.mktemp("pack_sas"))
+    yield env
+    env.close()
+
+
+@pytest.fixture(scope="session")
+def fin_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("fin"), tmp_path_factory.mktemp("pack_fin"))
+    yield env
+    env.close()

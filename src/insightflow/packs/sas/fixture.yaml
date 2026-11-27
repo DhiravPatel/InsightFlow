@@ -1,0 +1,108 @@
+# B2B SaaS fixture (XVI.SAS "Fixture specification"; FX-01..04), declarative engine.
+# subscription_changes is a ledger: its deltas net to each subscription's MRR at any instant.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 520, small: 50000, medium: 500000}   # account sign-ups (trials)
+  seasonality: {weekday: {5: 0.5, 6: 0.45}, month_end: 1.05, growth: 0.25}
+  tables:
+    plans:
+      key: plan_id
+      columns: [plan_id, plan_name, seat_price]
+      rows:
+        - [1, Starter, 499]
+        - [2, Growth, 999]
+        - [3, Pro, 1999]
+        - [4, Enterprise, 3999]
+    accounts:
+      key: account_id
+      driver: true
+      hours: [9, 19]
+      columns:
+        account_name: {format: "Account {i}"}
+        segment: {choice: {SMB: 0.55, Mid-market: 0.3, Enterprise: 0.15}}
+        country: {choice: {India: 0.58, Singapore: 0.1, UAE: 0.1, USA: 0.14, UK: 0.08}}
+        industry: {choice: {Retail: 0.25, Fintech: 0.2, Healthcare: 0.15, Logistics: 0.15, Education: 0.25}, null: 0.02}
+        owner_name: {choice: [Aditi Rao, Bharat Shah, Chitra Iyer, Dev Malhotra, Esha Kapoor, Farhan Ali]}
+        created_at: {event: true}
+        trial_plan_id: {ref: plans}
+        trial_ended_at: {after: created_at, days: [14, 14.5]}
+        trial_converted: {flag: 0.62}
+        is_test: {flag: 0.004}
+    subscriptions:
+      key: subscription_id
+      parent: accounts
+      parent_time: trial_ended_at
+      parent_where: {trial_converted: [true]}
+      per_parent: [1]
+      columns:
+        account_id: {parent: account_id}
+        account_segment: {parent: segment}
+        plan_id: {parent: trial_plan_id}
+        interval: {choice: {monthly: 0.68, annual: 0.32}}
+        seats: {int: [3, 60]}
+        seat_price: {lookup: plans.seat_price, by: plan_id}
+        monthly_amount: {expr: "seats * seat_price"}
+        started_at: {parent: trial_ended_at}
+        ended_at: {after: started_at, days: [45, 900], null: 0.55}
+    subscription_changes:
+      key: change_id
+      ledger:
+        parent: subscriptions
+        start: started_at
+        end: ended_at
+        base: monthly_amount
+        steps: [0, 0, 1, 1, 2, 3]
+        types: {upgrade: 0.3, seat_add: 0.32, downgrade: 0.18, seat_remove: 0.2}
+        up: [seat_add, upgrade]
+        magnitude: [0.05, 0.3]
+        open_type: new
+        close_type: cancel
+      columns:
+        subscription_id: {parent: subscription_id}
+    users:
+      key: user_id
+      parent: subscriptions
+      per_parent: [1, 2, 3, 4, 6]
+      columns:
+        account_id: {parent: account_id}
+        user_name: {format: "User {i}"}
+        active_from: {parent: started_at}
+        active_to: {parent: ended_at}
+    usage_events:
+      key: event_id
+      daily: {for_each: users, probability: 0.035, within: {start: active_from, end: active_to}}
+      columns:
+        user_id: {parent: user_id}
+        event_at: {event: true}
+        app: {const: web}
+    invoices:
+      key: invoice_id
+      daily: {for_each: subscriptions, every_days: 30, within: {start: started_at, end: ended_at}}
+      columns:
+        subscription_id: {parent: subscription_id}
+        issued_at: {event: true}
+        due_date: {after: issued_at, days: [15, 15.1]}
+        total: {parent: monthly_amount}
+        status: {choice: {paid: 0.87, open: 0.1, void: 0.03}}
+        paid_at: {after: issued_at, days: [2, 45], null_unless: {status: [paid]}}
+        amount_paid: {expr: "CASE WHEN status = 'paid' AND paid_at IS NOT NULL THEN total ELSE 0 END"}
+    support_tickets:
+      key: ticket_id
+      parent: accounts
+      parent_time: created_at
+      per_parent: [0, 0, 1, 2]
+      columns:
+        account_id: {parent: account_id}
+        opened_at: {after: created_at, days: [1, 300]}
+        priority: {choice: {low: 0.5, normal: 0.35, high: 0.15}}
+  quality:
+    - {table: accounts, loaded_at: loaded_at, from: created_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in MRR concentrated in one plan for one week (FX-02): churn there.
+    - {name: mrr_drop, kind: drop, table: subscription_changes, column: plan_id, member: 2,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: plan, member: Growth}}
+    # A spike in expansion MRR driven by one segment.
+    - {name: expansion_spike, kind: spike, table: subscription_changes, column: account_segment,
+       member: Enterprise, week: 2026-08-10, rate: 0.6, truth: {dimension: segment, member: Enterprise}}

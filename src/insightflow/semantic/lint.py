@@ -44,6 +44,15 @@ class ResolvedMetric:
     distinct_key: ColumnRef | None
     components: tuple[str, ...]  # metric ids for ratio / derived
     entities: frozenset[str]
+    #: per_entity keys / having column, cohort column (empty when not used).
+    entity_keys: tuple[ColumnRef, ...] = ()
+    having: ColumnRef | None = None
+    cohort_column: ColumnRef | None = None
+    #: (target entity, weight column, share filters) per declared allocation.
+    allocations: tuple[tuple[str, ColumnRef, tuple[ParsedExpression, ...], str], ...] = ()
+    duration: tuple[ColumnRef, ColumnRef] | None = None
+    #: (valid_from, valid_to | None, snapshot_date) - exactly one of the styles is set.
+    snapshot: tuple[ColumnRef | None, ColumnRef | None, ColumnRef | None] | None = None
 
     @property
     def atomic(self) -> bool:
@@ -192,6 +201,48 @@ class _Lint:
             if metric.distinct_key
             else None
         )
+        pe = metric.per_entity
+        entity_keys = tuple(
+            k
+            for k in (self.colref(t, f"{where} per_entity key") for t in (pe.keys if pe else ()))
+            if k is not None
+        )
+        having = (
+            self.colref(pe.having_distinct, f"{where} per_entity having")
+            if pe and pe.having_distinct
+            else None
+        )
+        cohort_col = self.colref(metric.cohort.column, f"{where} cohort") if metric.cohort else None
+        allocations = []
+        for a in metric.allocate:
+            w = self.colref(a.weight, f"{where} allocate weight")
+            fl = tuple(
+                x
+                for x in (
+                    self.parse(t, f"{where} allocate filter", predicate=True) for t in a.filters
+                )
+                if x is not None
+            )
+            if a.to not in self.entities:
+                self.err("REF", where, f"allocate target {a.to!r} is not an entity")
+            elif w is not None and w.entity != a.to:
+                self.err("SM-ALLOC", where, f"allocation weight must be a column of {a.to}")
+            elif w is not None:
+                allocations.append((a.to, w, fl, a.label))
+        dur = None
+        if metric.duration is not None:
+            a_ = self.colref(metric.duration.start, f"{where} duration start")
+            b_ = self.colref(metric.duration.end, f"{where} duration end")
+            dur = (a_, b_) if a_ is not None and b_ is not None else None
+        snap = None
+        if metric.snapshot is not None:
+            sn = metric.snapshot
+            snap = tuple(
+                self.colref(c, f"{where} snapshot") if c else None
+                for c in (sn.valid_from, sn.valid_to, sn.snapshot_date)
+            )
+        if ((pe and pe.per_day) or metric.time_shift_days) and metric.time is None:
+            self.err("SM-TIME", where, "per_day and time_shift_days need a time column")
         if metric.calendar is not None and metric.calendar not in cal_ids:
             self.err("REF", where, f"unknown calendar {metric.calendar!r}")
 
@@ -207,7 +258,15 @@ class _Lint:
             for p in (expr, *filters):
                 if p is not None:
                     entities |= p.entities
-            for c in (time_col, distinct):
+            for c in (
+                time_col,
+                distinct,
+                having,
+                cohort_col,
+                *entity_keys,
+                *(dur or ()),
+                *(snap or ()),
+            ):
                 if c is not None:
                     entities.add(c.entity)
             base = metric.entity or (time_col.entity if time_col else None)
@@ -225,14 +284,23 @@ class _Lint:
                     path = graph.path(base, target)
                     if path is None:
                         self.err("SM-JOIN", where, f"no join path from {base} to {target}")
-                    elif path.fanout and metric.type not in ("count_distinct", "min", "max"):
+                    elif (
+                        path.fanout
+                        and metric.type not in ("count_distinct", "min", "max")
+                        and (pe is None)
+                    ):  # per_entity takes MAX / COUNT DISTINCT per entity: no double counting
                         self.err(
                             "ACC-M08",
                             where,
                             f"reaching {target} from {base} fans out rows (joins "
                             f"{[s.join_id for s in path.steps]}); {metric.type} would double count",
                         )
-        if base is not None and expr is not None and metric.type in ("sum", "avg", "count"):
+        if (
+            base is not None
+            and expr is not None
+            and metric.type in ("sum", "avg", "count")
+            and pe is None  # per_entity takes the attribute once per entity (MAX)
+        ):
             # ACC-M08: summing a column of an entity joined many-to-one repeats its value once
             # per base row. Aggregated columns must live on the base entity (or one-to-one).
             for ent in sorted(expr.entities - {base}):
@@ -288,6 +356,12 @@ class _Lint:
             distinct,
             components,
             frozenset(entities),
+            entity_keys,
+            having,
+            cohort_col,
+            tuple(allocations),
+            dur,
+            snap,  # type: ignore[arg-type]
         )
 
     def _one_to_one(self, join_id: str) -> bool:
@@ -353,6 +427,16 @@ class _Lint:
                 self.err("REF", where, "key must be on the same entity as column")
             if d.indexable and (d.pii or d.free_text):
                 self.err("VI-01", where, "PII or free-text dimensions cannot be indexable")
+            for alias in d.scope_aliases:
+                other = self.m.dimension(alias)
+                if other is None:
+                    self.err("REF", where, f"scope alias {alias!r} is not a dimension")
+                elif other.type != d.type or other.pii:
+                    self.err(
+                        "SM-SCOPE",
+                        where,
+                        f"scope alias {alias!r} must be a non-PII {d.type} dimension",
+                    )
             if col and d.indexable and not d.pii:
                 flagged = self.catalog_pii(col)
                 if flagged:

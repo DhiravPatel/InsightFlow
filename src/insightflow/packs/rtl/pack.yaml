@@ -1,0 +1,64 @@
+pack:
+  id: rtl
+  version: 0.1.0
+  title: Retail and POS
+  spec: XVI.RTL
+  description: Multi-store retail with SKUs, baskets, promotions, loyalty and returns.
+  # The nine listed reference tables plus stock_counts for the shrinkage template (ADR-026).
+  reference_tables: [transactions, transaction_lines, skus, brands, stores, promotions, returns,
+                     loyalty_members, store_traffic, stock_counts]
+  default_time_column: transactions.txn_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [net_sales, transactions, units_sold, atv, upt, gross_margin, gross_margin_pct,
+                     return_amount, return_rate, footfall, conversion_rate, sales_per_sqft,
+                     promo_sales_share, markdown_amount, loyalty_sales_share, new_members,
+                     like_for_like_growth, shrinkage_value]
+  helper_metrics: [gross_sales, promo_sales, member_sales, store_area, lfl_gross_sales,
+                   lfl_gross_sales_ly, lfl_returns, lfl_returns_ly, lfl_net_sales, lfl_net_sales_ly]
+  # Every template is modelled (ADR-039).
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [transactions, units_sold]
+    team_lead: [net_sales, atv, upt, conversion_rate]
+    manager: [net_sales, gross_margin_pct, return_rate, conversion_rate]
+    vp: [net_sales, like_for_like_growth, gross_margin_pct, sales_per_sqft]
+    founder: [net_sales, like_for_like_growth, gross_margin, shrinkage_value]
+    finance: [net_sales, gross_margin, return_amount, markdown_amount]
+  principals:
+    frontline: {user: fl.andheri, roles: [staff], stores: [1]}
+    team_lead: {user: tl.whitefield, roles: [store_manager], stores: [3]}
+    manager: {user: mgr.south, roles: [area_manager], stores: [3, 4]}
+    vp: {user: vp.retail, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {staff: frontline, store_manager: team_lead, area_manager: manager, vp: vp,
+             founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  value_frequency:
+    store: >-
+      SELECT s.store_name AS v, COUNT(*) AS n FROM transactions t JOIN stores s ON s.store_id = t.store_id
+      WHERE t.store_id IN ({stores}) GROUP BY s.store_name ORDER BY n DESC, v
+    region: >-
+      SELECT s.region AS v, COUNT(*) AS n FROM transactions t JOIN stores s ON s.store_id = t.store_id
+      WHERE t.store_id IN ({stores}) GROUP BY s.region ORDER BY n DESC, v
+    cashier: >-
+      SELECT t.cashier_name AS v, COUNT(*) AS n FROM transactions t WHERE t.store_id IN ({stores})
+      AND t.cashier_name IS NOT NULL GROUP BY t.cashier_name ORDER BY n DESC, v
+    sku: >-
+      SELECT k.sku_name AS v, COUNT(*) AS n FROM transaction_lines l JOIN transactions t ON t.txn_id = l.txn_id
+      JOIN skus k ON k.sku_id = l.sku_id WHERE t.store_id IN ({stores}) GROUP BY k.sku_name ORDER BY n DESC, v
+    brand: >-
+      SELECT b.brand_name AS v, COUNT(*) AS n FROM transaction_lines l JOIN transactions t ON t.txn_id = l.txn_id
+      JOIN skus k ON k.sku_id = l.sku_id JOIN brands b ON b.brand_id = k.brand_id
+      WHERE t.store_id IN ({stores}) GROUP BY b.brand_name ORDER BY n DESC, v
+    department: >-
+      SELECT k.department AS v, COUNT(*) AS n FROM transaction_lines l JOIN transactions t ON t.txn_id = l.txn_id
+      JOIN skus k ON k.sku_id = l.sku_id WHERE t.store_id IN ({stores}) AND k.department IS NOT NULL
+      GROUP BY k.department ORDER BY n DESC, v
+    promotion: >-
+      SELECT p.promo_name AS v, COUNT(*) AS n FROM transaction_lines l JOIN transactions t ON t.txn_id = l.txn_id
+      JOIN promotions p ON p.promo_id = l.promo_id WHERE t.store_id IN ({stores})
+      GROUP BY p.promo_name ORDER BY n DESC, v
+  all_keys: [1, 2, 3, 4, 5, 6]

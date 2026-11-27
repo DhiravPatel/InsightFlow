@@ -1,0 +1,283 @@
+# Logistics and Delivery pack (XVI.LOG) - semantic model template. Drafts until approved
+# (IF-SYS-113-V03). Helper metrics express the ratio cards.
+semantic_model: {id: pack_log, version: 1}
+entities:
+  - {id: shipments, table: shipments, key: shipment_id, grain: one row per shipment}
+  - {id: delivery_attempts, table: delivery_attempts, key: attempt_id, grain: one row per shipment (final attempt)}
+  - {id: hubs, table: hubs, key: hub_id}
+  - {id: pincodes, table: pincodes, key: pincode_id}
+  - {id: riders, table: riders, key: rider_id}
+  - {id: vehicles, table: vehicles, key: vehicle_id}
+  - {id: routes, table: routes, key: route_id}
+  - {id: route_runs, table: route_runs, key: run_id, grain: one row per route run (day)}
+  - {id: fuel_logs, table: fuel_logs, key: fuel_log_id}
+joins:
+  - {id: shipments_hubs, left: shipments.hub_id, right: hubs.hub_id, cardinality: many_to_one, status: approved}
+  - {id: shipments_pincodes, left: shipments.pincode_id, right: pincodes.pincode_id, cardinality: many_to_one, status: approved}
+  - {id: shipments_riders, left: shipments.rider_id, right: riders.rider_id, cardinality: many_to_one, status: approved}
+  - {id: attempts_shipments, left: delivery_attempts.shipment_id, right: shipments.shipment_id, cardinality: many_to_one, status: approved}
+  - {id: routes_hubs, left: routes.hub_id, right: hubs.hub_id, cardinality: many_to_one, status: approved}
+  - {id: runs_routes, left: route_runs.route_id, right: routes.route_id, cardinality: many_to_one, status: approved}
+  - {id: vehicles_hubs, left: vehicles.hub_id, right: hubs.hub_id, cardinality: many_to_one, status: approved}
+  - {id: fuel_vehicles, left: fuel_logs.vehicle_id, right: vehicles.vehicle_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: shipments
+    label: Shipments
+    synonyms: [consignments, parcels, orders, shipment count]
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: delivered
+    label: Delivered shipments
+    synonyms: [deliveries, delivered]
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status = 'delivered'", "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: delivered_on_time
+    label: Delivered on time
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status = 'delivered'", "shipments.delivered_at <= shipments.promised_at",
+              "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: on_time_delivery_rate
+    label: On-time delivery rate
+    synonyms: [OTD, on-time %, on time delivery, delivery time]
+    owner: ops_owner
+    type: derived
+    expression: delivered_on_time / delivered * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: first_attempt_deliveries
+    label: Delivered at the first attempt
+    owner: ops_owner
+    type: count_distinct
+    entity: delivery_attempts
+    distinct_key: delivery_attempts.shipment_id
+    filters: ["delivery_attempts.attempt_no = 1", "shipments.status = 'delivered'",
+              "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: first_attempt_success
+    label: First attempt success
+    synonyms: [FASR, first attempt delivery rate]
+    owner: ops_owner
+    type: derived
+    expression: first_attempt_deliveries / delivered * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: rto_shipments
+    label: RTO shipments
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status = 'rto'", "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: closed_shipments
+    label: Closed shipments
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status IN ('delivered', 'rto', 'damaged')", "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: rto_rate
+    label: RTO rate
+    synonyms: [return to origin, RTO, returns]
+    owner: ops_owner
+    type: derived
+    expression: rto_shipments / closed_shipments * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: total_delivery_hours
+    label: Delivery hours of delivered shipments
+    owner: ops_owner
+    type: sum
+    entity: shipments
+    duration: {start: shipments.picked_at, end: shipments.delivered_at, unit: hours}
+    filters: ["shipments.status = 'delivered'", "shipments.delivered_at IS NOT NULL", "shipments.picked_at IS NOT NULL",
+              "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+  - id: timed_deliveries
+    label: Deliveries with pickup and delivery times
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status = 'delivered'", "shipments.delivered_at IS NOT NULL", "shipments.picked_at IS NOT NULL",
+              "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  # AVG(delivered_at - picked_at) = total delivery hours / timed deliveries: same value,
+  # decomposable by mix and rate.
+  - id: avg_delivery_hours
+    label: Average delivery time (h)
+    synonyms: [TAT, delivery time, average delivery time, delivery hours]
+    owner: ops_owner
+    type: derived
+    expression: total_delivery_hours / timed_deliveries
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 400}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: route_cost
+    label: Route cost
+    owner: finance_owner
+    type: sum
+    entity: route_runs
+    expression: route_runs.run_cost
+    time: {column: route_runs.run_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  - id: fuel_cost
+    label: Fuel cost
+    synonyms: [diesel/petrol cost, fuel spend, fuel]
+    owner: finance_owner
+    type: sum
+    entity: fuel_logs
+    expression: fuel_logs.amount
+    time: {column: fuel_logs.fuel_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: total_delivery_cost
+    label: Route and fuel cost
+    owner: finance_owner
+    type: derived
+    expression: route_cost + fuel_cost
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: false  # truly additive, but every derived metric is treated as non-additive (ADR-025)
+  - id: cost_per_shipment
+    label: Cost per shipment
+    synonyms: [CPS, unit cost]
+    owner: finance_owner
+    type: ratio
+    numerator: total_delivery_cost
+    denominator: shipments
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: rider_days
+    label: Rider-days with deliveries
+    owner: ops_owner
+    type: count
+    entity: shipments
+    per_entity: {keys: [shipments.rider_id], per_day: true}
+    filters: ["shipments.status = 'delivered'", "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: deliveries_per_rider
+    label: Deliveries per rider per day
+    description: Delivered shipments per rider-day on which the rider had a delivered shipment.
+    synonyms: [rider productivity]
+    owner: ops_owner
+    type: ratio
+    numerator: delivered
+    denominator: rider_days
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: damaged_shipments
+    label: Damaged shipments
+    synonyms: [damages, damaged, returns]
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.status = 'damaged'", "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: cod_pending
+    label: COD pending remittance
+    description: COD collected on delivery and not yet remitted, as of the end of the period.
+    synonyms: [cash pending, COD outstanding, COD pending]
+    owner: finance_owner
+    type: sum
+    entity: shipments
+    expression: shipments.cod_amount
+    snapshot: {valid_from: shipments.delivered_at, valid_to: shipments.remitted_at}
+    filters: ["shipments.status = 'delivered'", "shipments.cod_amount IS NOT NULL",
+              "shipments.is_test = false", "shipments.is_duplicate = false"]
+    time: {column: shipments.delivered_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: hub, label: Hub, column: hubs.name, key: hubs.hub_id, synonyms: [DC, centre, station], indexable: true, org_binding: hub}
+  - {id: rider, label: Rider, column: riders.name, key: riders.rider_id, synonyms: [driver, delivery partner], indexable: true, high_cardinality: true}
+  - {id: pincode, label: Pincode, column: pincodes.delivery_pin, key: pincodes.pincode_id, synonyms: [PIN, zip, pin code], indexable: true, high_cardinality: true}
+  - {id: city, label: City, column: hubs.city, synonyms: [shehar], indexable: true}
+  - {id: service_type, label: Service type, column: shipments.service_type, synonyms: [SLA type, service], indexable: true}
+ambiguous_terms: [delivery time, returns]

@@ -39,9 +39,29 @@ replacements:
   din ba din: daily trend
   mahine dar mahine: monthly trend
   ab tak: so far
+  dikhao: show
+  dikha do: show
+  dikhaiye: show
+  dikhana: show
+  batao: tell
+  bata do: tell
+  bataiye: tell
+  chahiye: need
+  kitna farak hai: how much change
+  kitna farq hai: how much change
+  farak: difference
+  farq: difference
+  usse pehle wala mahina: month before last
+  usse pehle wale mahine: month before last
+  pichle saal ka same quarter: same quarter last year
+  pichle saal ke same quarter: same quarter last year
+  pichle saal ka same mahina: same month last year
+  cross kar gaya: exceeded
+  cross kar gaye: exceeded
+  cross kiya: exceeded
   target poora hoga: on track
   data kab ka hai: how fresh
-negations: [not, no, without, except, excluding, exclude, excludes, bina, nahi, nahin, mat, siwa, siwaay, chhodkar, other than]
+negations: [not, no, without, except, excluding, exclude, excludes, bina, nahi, nahin, mat, siwa, siwaay, chhodkar, chhodke, other than]
 devanagari:
   आज: aaj
   कल: kal

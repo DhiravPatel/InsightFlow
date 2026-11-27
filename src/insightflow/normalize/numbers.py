@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from typing import Any
 
 _SCALE = {
     "k": Decimal(10) ** 3,
@@ -210,3 +211,22 @@ def format_number(
     indian = locale in ("en-IN", "hi-IN")
     grouped = group_indian(int(integer)) if indian else f"{int(integer):,}"
     return f"{sign}{grouped}" + (f".{frac}" if frac else "")
+
+
+def display(value: Any, unit: str | None, currency: str | None, locale: str) -> str:
+    """Display form of a value for narratives: currency symbol, locale grouping, 1-decimal
+    percentages, integer counts (NF-01, CHF-01..03). Exact values stay in the data."""
+    if value is None:
+        return "hidden" if unit else "n/a"
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int | float | Decimal):
+        if unit == "currency":
+            sym = {"INR": "₹", "USD": "$"}.get(currency or "", (currency or "") + " ")
+            return f"{sym}{format_number(Decimal(str(value)), locale=locale, decimals=2)}"
+        if unit == "percent":
+            return f"{float(value):.1f}%"
+        if unit == "count" or (isinstance(value, int) and unit != "ratio"):
+            return format_number(Decimal(str(value)), locale=locale, decimals=0)
+        return format_number(Decimal(str(value)), locale=locale, decimals=2)
+    return str(value)

@@ -1,0 +1,26 @@
+# Eval policy for the logistics pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [rider, hub_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [network_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, region, hub]
+    scoping_roles: [manager]
+    bindings: [{unit_type: hub, dimension: hub}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: west, parent: company, type: region, name: West}
+      - {id: south, parent: company, type: region, name: South}
+      - {id: north, parent: company, type: region, name: North}
+      - {id: hub_1, parent: west, type: hub, name: Andheri, keys: {hub: [1]}}
+      - {id: hub_2, parent: west, type: hub, name: Bhiwandi, keys: {hub: [2]}}
+      - {id: hub_5, parent: west, type: hub, name: Hinjewadi, keys: {hub: [5]}}
+      - {id: hub_3, parent: south, type: hub, name: Whitefield, keys: {hub: [3]}}
+      - {id: hub_6, parent: south, type: hub, name: Guindy, keys: {hub: [6]}}
+      - {id: hub_4, parent: north, type: hub, name: Okhla, keys: {hub: [4]}}
+    memberships:
+      - {user: rider.andheri, unit: hub_1, role: member}
+      - {user: lead.whitefield, unit: hub_3, role: member}

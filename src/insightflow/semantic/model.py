@@ -105,6 +105,84 @@ class PlausibleRange(_Strict):
         return self
 
 
+class PerEntity(_Strict):
+    """Two-stage aggregation: one value per entity (per group), then SUM / COUNT over entities.
+
+    * ``type: count`` counts the entities in each group, optionally only those with at least
+      ``having_min`` distinct ``having_distinct`` values (repeat customers: >= 2 bills).
+    * ``type: sum`` sums one value per entity; ``expression`` is an attribute of the entity
+      (taken with MAX, so joins that repeat it do not double count), e.g. tables per outlet.
+    * ``per_day`` also makes every calendar day of the metric's time column a separate entity
+      ("outlet open days").
+    """
+
+    keys: tuple[str, ...] = Field(min_length=1, max_length=4)
+    per_day: bool = False
+    having_distinct: str | None = Field(default=None, pattern=COLREF)
+    having_min: int = Field(default=2, ge=1, le=1000)
+
+    @field_validator("keys")
+    @classmethod
+    def _keys(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        for k in v:
+            if not re.fullmatch(COLREF, k):
+                raise ValueError(f"per_entity key {k!r} must be <entity>.<column>")
+        return v
+
+
+class Cohort(_Strict):
+    """Keep base rows whose entity existed long enough before the window starts
+    (like-for-like stores: opened at least ``months_before_window`` months earlier)."""
+
+    column: str = Field(pattern=COLREF)
+    months_before_window: int = Field(ge=0, le=120)  # 0: existed before the period
+
+
+class Allocation(_Strict):
+    """ACC-M08 rewrite: a ``sum`` over the base entity broken down by a dimension that lives
+    on ``to`` (reached by one one-to-many join) is split across the ``to`` rows pro rata to
+    ``weight``. The shares of one base row add up to 1, so breakdowns reconcile to the total.
+    ``filters`` choose the rows that carry a share (e.g. non-void lines)."""
+
+    to: str = Field(pattern=ID)
+    weight: str = Field(pattern=COLREF)
+    filters: tuple[str, ...] = ()
+    #: Plain-language description shown with every allocated answer, e.g.
+    #: "bill lines, in proportion to line value".
+    label: str = Field(default="", max_length=120)
+
+
+class Duration(_Strict):
+    """The value of each row is ``end - start`` in ``unit`` (delivery TAT, sales cycle)."""
+
+    start: str = Field(pattern=COLREF)
+    end: str = Field(pattern=COLREF)
+    unit: Literal["days", "hours", "minutes"] = "days"
+
+
+class Snapshot(_Strict):
+    """Point-in-time state as of the end of the requested period (MRR, AR balance, stock).
+
+    * interval style: a row is in the state while ``valid_from <= as_of`` and
+      (``valid_to`` is null or later than ``as_of``);
+    * snapshot-table style: the rows of the latest ``snapshot_date`` before ``as_of``.
+    """
+
+    valid_from: str | None = Field(default=None, pattern=COLREF)
+    valid_to: str | None = Field(default=None, pattern=COLREF)
+    snapshot_date: str | None = Field(default=None, pattern=COLREF)
+    #: Read the state at the end (default) or at the start of the period (retention bases).
+    at: Literal["end", "start"] = "end"
+
+    @model_validator(mode="after")
+    def _style(self) -> Snapshot:
+        if (self.valid_from is None) == (self.snapshot_date is None):
+            raise ValueError("snapshot needs exactly one of valid_from / snapshot_date")
+        if self.snapshot_date is not None and self.valid_to is not None:
+            raise ValueError("valid_to only applies to the interval style")
+        return self
+
+
 class Metric(_Strict):
     id: str = Field(pattern=ID)
     label: str = Field(min_length=1, max_length=120)
@@ -136,6 +214,14 @@ class Metric(_Strict):
     golden_tests: tuple[str, ...] = ()
     #: People key for small-cell suppression (OH-07), e.g. employees.employee_id.
     privacy_key: str | None = Field(default=None, pattern=COLREF)
+    per_entity: PerEntity | None = None
+    #: Measure the same rows this many days earlier (364 = same weekday last year); periods
+    #: are labelled with the current window's buckets so they line up for growth formulas.
+    time_shift_days: int | None = Field(default=None, ge=1, le=3660)
+    cohort: Cohort | None = None
+    allocate: tuple[Allocation, ...] = ()
+    duration: Duration | None = None
+    snapshot: Snapshot | None = None
 
     @field_validator("freshness_sla")
     @classmethod
@@ -158,8 +244,35 @@ class Metric(_Strict):
                 raise ValueError(f"metric {self.id}: numerator/denominator only for ratio")
             if t == "count_distinct" and not (self.distinct_key or self.expression):
                 raise ValueError(f"metric {self.id}: count_distinct needs distinct_key (ACC-M22)")
-            if t in ("sum", "avg", "min", "max") and not self.expression:
+            if self.duration is not None:
+                if t not in ("sum", "avg", "min", "max") or self.expression:
+                    raise ValueError(
+                        f"metric {self.id}: duration replaces the expression of sum/avg/min/max"
+                    )
+            elif t in ("sum", "avg", "min", "max") and not self.expression:
                 raise ValueError(f"metric {self.id}: {t} needs an expression")
+        if t not in ATOMIC_TYPES and (self.per_entity or self.time_shift_days or self.cohort):
+            raise ValueError(
+                f"metric {self.id}: per_entity / time_shift_days / cohort are for atomic metrics"
+            )
+        if self.snapshot is not None and (
+            t not in ("sum", "count", "count_distinct")
+            or self.per_entity
+            or self.time_shift_days
+            or self.allocate
+        ):
+            raise ValueError(f"metric {self.id}: snapshot works with plain sum / count metrics")
+        if self.allocate and (t != "sum" or self.per_entity is not None):
+            raise ValueError(f"metric {self.id}: allocate is only for plain sum metrics")
+        if len({a.to for a in self.allocate}) != len(self.allocate):
+            raise ValueError(f"metric {self.id}: one allocation per target entity")
+        if self.per_entity is not None:
+            if t not in ("sum", "count"):
+                raise ValueError(f"metric {self.id}: per_entity works with sum or count")
+            if t == "count" and self.expression:
+                raise ValueError(f"metric {self.id}: per_entity count takes no expression")
+            if t == "sum" and self.per_entity.having_distinct:
+                raise ValueError(f"metric {self.id}: having_distinct is only for per_entity count")
         if self.unit == "currency" and not self.currency:
             raise ValueError(f"metric {self.id}: currency metrics must declare currency (ACC-M11)")
         if self.unit != "currency" and self.currency:
@@ -179,6 +292,9 @@ class Dimension(_Strict):
     indexable: bool = False
     high_cardinality: bool = False
     org_binding: str | None = Field(default=None, pattern=ID)
+    #: Other dimensions whose values are the same members (a visitor's state and the ship
+    #: state): a row scope on this dimension may be applied through them (ADR-046).
+    scope_aliases: tuple[str, ...] = ()
     values_alias: dict[str, str] = Field(default_factory=dict)
 
 

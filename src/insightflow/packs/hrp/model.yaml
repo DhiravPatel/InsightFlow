@@ -1,0 +1,283 @@
+# HR and People pack (XVI.HRP) - semantic model template. Drafts until approved (IF-SYS-113-V03).
+# People metrics carry privacy_key employees.employee_id: cells describing fewer than
+# privacy.min_group_size people are suppressed (OH-07). Employee names are PII, never indexed.
+semantic_model: {id: pack_hrp, version: 1}
+entities:
+  - {id: employees, table: employees, key: employee_id, grain: one row per employee}
+  - {id: employment_events, table: employment_events, key: event_id, grain: one row per hire or exit}
+  - {id: departments, table: departments, key: department_id}
+  - {id: locations, table: locations, key: location_id}
+  - {id: grades, table: grades, key: grade_id}
+  - {id: attendance, table: attendance, key: attendance_id, grain: one row per active employee per week}
+  - {id: payroll_runs, table: payroll_runs, key: payroll_id, grain: one row per employee per pay run}
+  - {id: trainings, table: trainings, key: training_id}
+  - {id: leave_requests, table: leave_requests, key: leave_id}
+  - {id: requisitions, table: requisitions, key: requisition_id}
+  - {id: candidates, table: candidates, key: candidate_id}
+joins:
+  - {id: employees_departments, left: employees.department_id, right: departments.department_id, cardinality: many_to_one, status: approved}
+  - {id: employees_locations, left: employees.location_id, right: locations.location_id, cardinality: many_to_one, status: approved}
+  - {id: employees_grades, left: employees.grade_id, right: grades.grade_id, cardinality: many_to_one, status: approved}
+  - {id: events_employees, left: employment_events.employee_id, right: employees.employee_id, cardinality: many_to_one, status: approved}
+  - {id: attendance_employees, left: attendance.employee_id, right: employees.employee_id, cardinality: many_to_one, status: approved}
+  - {id: payroll_employees, left: payroll_runs.employee_id, right: employees.employee_id, cardinality: many_to_one, status: approved}
+  - {id: trainings_employees, left: trainings.employee_id, right: employees.employee_id, cardinality: many_to_one, status: approved}
+  - {id: leave_employees, left: leave_requests.employee_id, right: employees.employee_id, cardinality: many_to_one, status: approved}
+  - {id: requisitions_departments, left: requisitions.department_id, right: departments.department_id, cardinality: many_to_one, status: approved}
+  - {id: requisitions_locations, left: requisitions.location_id, right: locations.location_id, cardinality: many_to_one, status: approved}
+  - {id: requisitions_grades, left: requisitions.grade_id, right: grades.grade_id, cardinality: many_to_one, status: approved}
+  - {id: candidates_requisitions, left: candidates.requisition_id, right: requisitions.requisition_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: headcount
+    label: Headcount
+    synonyms: [employees, staff count, HC]
+    owner: hr_owner
+    type: count_distinct
+    entity: employees
+    distinct_key: employees.employee_id
+    snapshot: {valid_from: employees.hired_at, valid_to: employees.exited_at}
+    filters: ["employees.is_test = false"]
+    time: {column: employees.hired_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+    plausible_range: {min: 0}
+    privacy_key: employees.employee_id
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: hires
+    label: Hires
+    synonyms: [joinings, new joiners]
+    owner: hr_owner
+    type: count
+    entity: employment_events
+    filters: ["employment_events.change_type = 'hire'", "employees.is_test = false"]
+    time: {column: employment_events.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    privacy_key: employees.employee_id
+  - id: exits
+    label: Exits
+    synonyms: [leavers, separations, attrition]
+    owner: hr_owner
+    type: count
+    entity: employment_events
+    filters: ["employment_events.change_type = 'exit'", "employees.is_test = false"]
+    time: {column: employment_events.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+    privacy_key: employees.employee_id
+  - id: resignations
+    label: Resignations
+    owner: hr_owner
+    type: count
+    entity: employment_events
+    filters: ["employment_events.change_type = 'exit'", "employees.exit_type = 'resignation'", "employees.is_test = false"]
+    time: {column: employment_events.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    privacy_key: employees.employee_id
+  - id: employee_weeks
+    label: Employee-weeks
+    description: Weekly attendance rows, one per active employee per week (average headcount sample).
+    owner: hr_owner
+    type: count
+    entity: attendance
+    filters: ["employees.is_test = false"]
+    time: {column: attendance.week_start, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  # exits / average headcount * (365 / days) * 100 = exits / employee-weeks * (365 / 7) * 100:
+  # average headcount over the period is measured from the weekly attendance sample.
+  - id: attrition_rate
+    label: Attrition rate (annualized)
+    description: Exits per employee-year, annualized; average headcount from weekly attendance rows.
+    synonyms: [turnover, churn, attrition, attrition rate, annualized attrition]
+    owner: hr_owner
+    type: derived
+    expression: exits / employee_weeks * 5214.285714285714
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: voluntary_attrition_rate
+    label: Voluntary attrition rate
+    description: Resignations per employee-year, annualized; average headcount from weekly attendance rows.
+    synonyms: [regretted attrition proxy, attrition]
+    owner: hr_owner
+    type: derived
+    expression: resignations / employee_weeks * 5214.285714285714
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: open_positions
+    label: Open positions
+    synonyms: [vacancies, open roles]
+    owner: ta_owner
+    type: count_distinct
+    entity: requisitions
+    distinct_key: requisitions.requisition_id
+    snapshot: {valid_from: requisitions.opened_at, valid_to: requisitions.filled_at}
+    filters: ["requisitions.is_duplicate = false"]
+    time: {column: requisitions.opened_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: hire_days_total
+    label: Days to hire (total)
+    owner: ta_owner
+    type: sum
+    entity: candidates
+    duration: {start: requisitions.opened_at, end: candidates.decided_at, unit: days}
+    filters: ["candidates.offer_status = 'accepted'", "candidates.decided_at IS NOT NULL", "requisitions.is_duplicate = false"]
+    time: {column: candidates.decided_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+  - id: accepted_offers
+    label: Accepted offers
+    owner: ta_owner
+    type: count_distinct
+    entity: candidates
+    distinct_key: candidates.candidate_id
+    filters: ["candidates.offer_status = 'accepted'", "candidates.decided_at IS NOT NULL", "requisitions.is_duplicate = false"]
+    time: {column: candidates.decided_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: offers_made
+    label: Offers made
+    owner: ta_owner
+    type: count_distinct
+    entity: candidates
+    distinct_key: candidates.candidate_id
+    filters: ["candidates.offer_status IN ('accepted', 'declined')", "requisitions.is_duplicate = false"]
+    time: {column: candidates.decided_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  # AVG(offer accept date - requisition open date) = total days / accepted offers (decomposable).
+  - id: time_to_hire_days
+    label: Time to hire (days)
+    synonyms: [TTH, hiring time, time to hire]
+    owner: ta_owner
+    type: ratio
+    numerator: hire_days_total
+    denominator: accepted_offers
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 365}
+  - id: offer_acceptance_rate
+    label: Offer acceptance rate
+    synonyms: [OAR]
+    owner: ta_owner
+    type: derived
+    expression: accepted_offers / offers_made * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: absent_days
+    label: Unplanned absent days
+    owner: hr_owner
+    type: sum
+    entity: attendance
+    expression: attendance.unplanned_absent_days
+    filters: ["employees.is_test = false"]
+    time: {column: attendance.week_start, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: scheduled_days
+    label: Scheduled days
+    owner: hr_owner
+    type: sum
+    entity: attendance
+    expression: attendance.scheduled_days
+    filters: ["employees.is_test = false"]
+    time: {column: attendance.week_start, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: absenteeism_rate
+    label: Absenteeism rate
+    synonyms: [absence rate]
+    owner: hr_owner
+    type: derived
+    expression: absent_days / scheduled_days * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: payroll_cost
+    label: Payroll cost
+    synonyms: [salary cost, people cost]
+    owner: finance_owner
+    type: sum
+    entity: payroll_runs
+    expression: payroll_runs.gross_pay + payroll_runs.employer_contribution
+    filters: ["employees.is_test = false"]
+    time: {column: payroll_runs.run_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: training_hours
+    label: Training hours
+    synonyms: [L&D hours, learning hours, L & D hours, training]
+    owner: ld_owner
+    type: sum
+    entity: trainings
+    expression: trainings.hours_completed
+    filters: ["employees.is_test = false"]
+    time: {column: trainings.completed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: overtime_hours
+    label: Overtime hours
+    synonyms: [OT, people cost]
+    owner: hr_owner
+    type: sum
+    entity: attendance
+    expression: attendance.overtime_hours
+    filters: ["employees.is_test = false"]
+    time: {column: attendance.week_start, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: department, label: Department, column: departments.name, key: departments.department_id, synonyms: [team, function], indexable: true, org_binding: department}
+  - {id: location, label: Location, column: locations.name, synonyms: [office, site, branch], indexable: true}
+  - {id: grade, label: Grade, column: grades.grade_name, synonyms: [level, band], indexable: true}
+  - {id: employment_type, label: Employment type, column: employees.employment_type, synonyms: [full-time/contract, contract type], indexable: true}
+  - {id: tenure_band, label: Tenure band, column: employees.tenure_band, synonyms: [tenure], indexable: true}
+  - {id: employee_name, label: Employee, column: employees.employee_name, pii: true}
+ambiguous_terms: [attrition, people cost]

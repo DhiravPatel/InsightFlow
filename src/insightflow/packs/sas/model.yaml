@@ -1,0 +1,410 @@
+# B2B SaaS pack (XVI.SAS) - semantic model template. Drafts until approved (IF-SYS-113-V03).
+# MRR is the running sum of ledger deltas (snapshot), so stock and movement metrics agree.
+semantic_model: {id: pack_sas, version: 1}
+entities:
+  - {id: accounts, table: accounts, key: account_id, grain: one row per customer account}
+  - {id: subscriptions, table: subscriptions, key: subscription_id}
+  - {id: subscription_changes, table: subscription_changes, key: change_id, grain: one row per MRR movement}
+  - {id: plans, table: plans, key: plan_id}
+  - {id: users, table: users, key: user_id}
+  - {id: usage_events, table: usage_events, key: event_id, grain: one row per user active day}
+  - {id: invoices, table: invoices, key: invoice_id}
+  - {id: support_tickets, table: support_tickets, key: ticket_id}
+joins:
+  - {id: subs_accounts, left: subscriptions.account_id, right: accounts.account_id, cardinality: many_to_one, status: approved}
+  - {id: subs_plans, left: subscriptions.plan_id, right: plans.plan_id, cardinality: many_to_one, status: approved}
+  - {id: changes_subs, left: subscription_changes.subscription_id, right: subscriptions.subscription_id, cardinality: many_to_one, status: approved}
+  - {id: users_accounts, left: users.account_id, right: accounts.account_id, cardinality: many_to_one, status: approved}
+  - {id: usage_users, left: usage_events.user_id, right: users.user_id, cardinality: many_to_one, status: approved}
+  - {id: invoices_subs, left: invoices.subscription_id, right: subscriptions.subscription_id, cardinality: many_to_one, status: approved}
+  - {id: tickets_accounts, left: support_tickets.account_id, right: accounts.account_id, cardinality: many_to_one, status: approved}
+  - {id: accounts_trial_plans, left: accounts.trial_plan_id, right: plans.plan_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: mrr
+    label: MRR
+    synonyms: [monthly recurring revenue, recurring revenue, revenue]
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: subscription_changes.delta
+    snapshot: {valid_from: subscription_changes.effective_at}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager, finance]
+  - id: arr
+    label: ARR
+    synonyms: [annual recurring revenue, run-rate, revenue]
+    owner: finance_owner
+    type: derived
+    expression: mrr * 12
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+    persona_default: [vp, founder]
+  - id: new_mrr
+    label: New MRR
+    synonyms: [new business MRR, new recurring revenue]
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: subscription_changes.delta
+    filters: ["subscription_changes.change_type = 'new'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: expansion_mrr
+    label: Expansion MRR
+    synonyms: [upsell MRR, expansion revenue, upsell, expansion]
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: subscription_changes.delta
+    filters: ["subscription_changes.change_type IN ('upgrade', 'seat_add')", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: contraction_mrr
+    label: Contraction MRR
+    synonyms: [downgrade MRR, contraction revenue, downgrades]
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: 0 - subscription_changes.delta
+    filters: ["subscription_changes.change_type IN ('downgrade', 'seat_remove')", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: churned_mrr
+    label: Churned MRR
+    synonyms: [lost MRR, cancelled MRR, churn revenue, churn]
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: 0 - subscription_changes.delta
+    filters: ["subscription_changes.change_type = 'cancel'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: churned_accounts
+    label: Churned accounts
+    owner: cs_owner
+    type: count_distinct
+    entity: subscription_changes
+    distinct_key: subscriptions.account_id
+    filters: ["subscription_changes.change_type = 'cancel'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: start_accounts
+    label: Accounts at period start
+    owner: cs_owner
+    type: count_distinct
+    entity: subscriptions
+    distinct_key: subscriptions.account_id
+    snapshot: {valid_from: subscriptions.started_at, valid_to: subscriptions.ended_at, at: start}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscriptions.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+  - id: logo_churn_rate
+    label: Logo churn rate
+    synonyms: [customer churn, account churn, churn]
+    owner: cs_owner
+    type: derived
+    expression: churned_accounts / start_accounts * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: start_mrr
+    label: MRR at period start
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: subscription_changes.delta
+    snapshot: {valid_from: subscription_changes.effective_at, at: start}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  # Movements of the start cohort: subscriptions that started before the period.
+  - id: cohort_expansion
+    label: Expansion MRR of the start cohort
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: subscription_changes.delta
+    cohort: {column: subscriptions.started_at, months_before_window: 0}
+    filters: ["subscription_changes.change_type IN ('upgrade', 'seat_add')", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: cohort_contraction
+    label: Contraction MRR of the start cohort
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: 0 - subscription_changes.delta
+    cohort: {column: subscriptions.started_at, months_before_window: 0}
+    filters: ["subscription_changes.change_type IN ('downgrade', 'seat_remove')", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  - id: cohort_churn
+    label: Churned MRR of the start cohort
+    owner: finance_owner
+    type: sum
+    entity: subscription_changes
+    expression: 0 - subscription_changes.delta
+    cohort: {column: subscriptions.started_at, months_before_window: 0}
+    filters: ["subscription_changes.change_type = 'cancel'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscription_changes.effective_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+  - id: nrr
+    label: Net revenue retention
+    synonyms: [NRR, net dollar retention, NDR, retention]
+    owner: finance_owner
+    type: derived
+    expression: (start_mrr + cohort_expansion - cohort_contraction - cohort_churn) / start_mrr * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 300}
+  - id: grr
+    label: Gross revenue retention
+    synonyms: [GRR, gross retention, retention]
+    owner: finance_owner
+    type: derived
+    expression: (start_mrr - cohort_contraction - cohort_churn) / start_mrr * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: active_accounts
+    label: Active accounts
+    synonyms: [paying accounts, customers, active customers, paying customers, logos]
+    owner: cs_owner
+    type: count_distinct
+    entity: subscriptions
+    distinct_key: subscriptions.account_id
+    snapshot: {valid_from: subscriptions.started_at, valid_to: subscriptions.ended_at}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscriptions.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: arpa
+    label: ARPA
+    synonyms: [average revenue per account, ARPU]
+    owner: finance_owner
+    type: ratio
+    numerator: mrr
+    denominator: active_accounts
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: user_days
+    label: User active days
+    owner: product_owner
+    type: count
+    entity: usage_events
+    per_entity: {keys: [usage_events.user_id], per_day: true}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: usage_events.event_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+  - id: active_days
+    label: Days with activity
+    owner: product_owner
+    type: count
+    entity: usage_events
+    per_entity: {keys: [usage_events.app], per_day: true}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: usage_events.event_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: dau
+    label: Daily active users
+    description: Distinct active users per day, averaged over the days with activity.
+    synonyms: [DAU, daily users, active users]
+    owner: product_owner
+    type: ratio
+    numerator: user_days
+    denominator: active_days
+    unit: count
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: distinct_user_count
+    label: Distinct users with activity
+    owner: product_owner
+    type: count_distinct
+    entity: usage_events
+    distinct_key: usage_events.user_id
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: usage_events.event_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+  - id: purchased_seats
+    label: Purchased seats
+    owner: cs_owner
+    type: sum
+    entity: subscriptions
+    expression: subscriptions.seats
+    snapshot: {valid_from: subscriptions.started_at, valid_to: subscriptions.ended_at}
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: subscriptions.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: seat_utilization
+    label: Seat utilization
+    synonyms: [seat usage, licence utilization, license utilization]
+    owner: cs_owner
+    type: derived
+    expression: distinct_user_count / purchased_seats * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: trials_ended
+    label: Trials ended
+    owner: growth_owner
+    type: count_distinct
+    entity: accounts
+    distinct_key: accounts.account_id
+    filters: ["accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: accounts.trial_ended_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: trials_converted
+    label: Trials converted
+    owner: growth_owner
+    type: count_distinct
+    entity: accounts
+    distinct_key: accounts.account_id
+    filters: ["accounts.trial_converted = true", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: accounts.trial_ended_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: trial_conversion_rate
+    label: Trial conversion rate
+    synonyms: [trial to paid, trial conversion]
+    owner: growth_owner
+    type: derived
+    expression: trials_converted / trials_ended * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: billings
+    label: Billings
+    synonyms: [invoiced amount, invoicing, revenue]
+    owner: finance_owner
+    type: sum
+    entity: invoices
+    expression: invoices.total
+    filters: ["invoices.status != 'void'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: invoices.issued_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: collections
+    label: Collections
+    synonyms: [cash collected, payments received, revenue]
+    owner: finance_owner
+    type: sum
+    entity: invoices
+    expression: invoices.amount_paid
+    filters: ["invoices.status = 'paid'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: invoices.paid_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: ar_overdue
+    label: Overdue receivables
+    synonyms: [overdue AR, past due invoices, overdue, outstanding dues]
+    owner: finance_owner
+    type: sum
+    entity: invoices
+    expression: invoices.total
+    snapshot: {valid_from: invoices.due_date, valid_to: invoices.paid_at}
+    filters: ["invoices.status != 'void'", "accounts.is_test = false", "accounts.is_duplicate = false"]
+    time: {column: invoices.due_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: plan, label: Plan, column: plans.plan_name, key: plans.plan_id, synonyms: [tier, package, edition], indexable: true}
+  - {id: segment, label: Segment, column: accounts.segment, synonyms: [customer size, customer segment], indexable: true, org_binding: segment}
+  - {id: country, label: Country, column: accounts.country, synonyms: [geo, market], indexable: true}
+  - {id: industry, label: Industry, column: accounts.industry, synonyms: [vertical], indexable: true}
+  - {id: account_owner, label: Account owner, column: accounts.owner_name, synonyms: [CSM, account manager], indexable: true, high_cardinality: true}
+  - {id: billing_interval, label: Billing interval, column: subscriptions.interval, synonyms: [billing cycle, monthly/annual], indexable: true}
+ambiguous_terms: [revenue, churn, retention]

@@ -1,0 +1,26 @@
+# Eval policy for the retail pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [staff, store_manager, area_manager], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, region, store]
+    scoping_roles: [manager]
+    bindings: [{unit_type: store, dimension: store}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: west, parent: company, type: region, name: West}
+      - {id: south, parent: company, type: region, name: South}
+      - {id: north, parent: company, type: region, name: North}
+      - {id: store_1, parent: west, type: store, name: Andheri, keys: {store: [1]}}
+      - {id: store_2, parent: west, type: store, name: Thane, keys: {store: [2]}}
+      - {id: store_3, parent: south, type: store, name: Whitefield, keys: {store: [3]}}
+      - {id: store_4, parent: south, type: store, name: Jayanagar, keys: {store: [4]}}
+      - {id: store_5, parent: north, type: store, name: Saket, keys: {store: [5]}}
+      - {id: store_6, parent: north, type: store, name: Noida, keys: {store: [6]}}
+    memberships:
+      - {user: fl.andheri, unit: store_1, role: member}
+      - {user: tl.whitefield, unit: store_3, role: member}
+      - {user: mgr.south, unit: south, role: manager}

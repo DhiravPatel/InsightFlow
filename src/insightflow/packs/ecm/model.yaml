@@ -1,0 +1,436 @@
+# E-commerce and D2C pack (XVI.ECM) - semantic model template over the reference tables.
+# Drafts until an owner approves them (IF-SYS-113-V03). Helper metrics express the ratio cards.
+semantic_model: {id: pack_ecm, version: 1}
+entities:
+  - {id: orders, table: orders, key: order_id, grain: one row per order}
+  - {id: order_items, table: order_items, key: order_item_id, grain: one row per order line}
+  - {id: products, table: products, key: product_id}
+  - {id: sessions, table: sessions, key: session_id, grain: one row per storefront session}
+  - {id: carts, table: carts, key: cart_id}
+  - {id: customers, table: customers, key: customer_id}
+  - {id: shipments, table: shipments, key: shipment_id, grain: one row per order shipment}
+  - {id: returns, table: returns, key: return_id, grain: one row per returned line}
+  - {id: campaigns, table: campaigns, key: campaign_id}
+  - {id: coupons, table: coupons, key: coupon_id}
+  - {id: ad_spend, table: ad_spend, key: spend_id, grain: one row per campaign per day}
+joins:
+  - {id: items_orders, left: order_items.order_id, right: orders.order_id, cardinality: many_to_one, status: approved}
+  - {id: items_products, left: order_items.product_id, right: products.product_id, cardinality: many_to_one, status: approved}
+  - {id: orders_sessions, left: orders.session_id, right: sessions.session_id, cardinality: many_to_one, status: approved}
+  - {id: orders_customers, left: orders.customer_id, right: customers.customer_id, cardinality: many_to_one, status: approved}
+  - {id: orders_coupons, left: orders.coupon_id, right: coupons.coupon_id, cardinality: many_to_one, status: approved}
+  - {id: carts_sessions, left: carts.session_id, right: sessions.session_id, cardinality: many_to_one, status: approved}
+  - {id: shipments_orders, left: shipments.order_id, right: orders.order_id, cardinality: many_to_one, status: approved}
+  - {id: returns_items, left: returns.order_item_id, right: order_items.order_item_id, cardinality: many_to_one, status: approved}
+  - {id: sessions_campaigns, left: sessions.campaign_id, right: campaigns.campaign_id, cardinality: many_to_one, status: approved}
+  - {id: spend_campaigns, left: ad_spend.campaign_id, right: campaigns.campaign_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: gmv
+    label: GMV
+    synonyms: [gross merchandise value, gross sales, revenue]
+    owner: finance_owner
+    type: sum
+    entity: order_items
+    expression: order_items.list_price * order_items.qty
+    filters: ["orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: item_net_sales
+    label: Item net sales
+    owner: finance_owner
+    type: sum
+    entity: order_items
+    expression: order_items.item_net
+    filters: ["orders.status NOT IN ('cancelled', 'failed')", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: refund_amount
+    label: Refund amount
+    synonyms: [refunds, refund value, returns]
+    owner: finance_owner
+    type: sum
+    entity: returns
+    expression: returns.refund_amount
+    filters: ["orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: returns.returned_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: net_revenue
+    label: Net revenue
+    synonyms: [revenue, net sales]
+    owner: finance_owner
+    type: derived
+    expression: item_net_sales - refund_amount
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false  # truly additive, but every derived metric is treated as non-additive (ADR-025)
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: orders
+    label: Orders
+    synonyms: [order count, number of orders, kitne order]
+    owner: ops_owner
+    type: count_distinct
+    distinct_key: orders.order_id
+    filters: ["orders.status != 'failed'", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: aov
+    label: Average order value
+    synonyms: [AOV, average basket, avg order value, basket value]
+    owner: finance_owner
+    type: ratio
+    numerator: net_revenue
+    denominator: orders
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: sessions
+    label: Sessions
+    synonyms: [visits, traffic]
+    owner: growth_owner
+    type: count_distinct
+    distinct_key: sessions.session_id
+    filters: ["sessions.is_bot = false"]
+    time: {column: sessions.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: conversion_rate
+    label: Conversion rate
+    synonyms: [CVR, session conversion, conversion]
+    owner: growth_owner
+    type: derived
+    expression: orders / sessions * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: carts_created
+    label: Carts created
+    owner: growth_owner
+    type: count_distinct
+    distinct_key: carts.cart_id
+    filters: ["sessions.is_bot = false"]
+    time: {column: carts.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: carts_abandoned
+    label: Carts abandoned
+    owner: growth_owner
+    type: count_distinct
+    distinct_key: carts.cart_id
+    filters: ["sessions.is_bot = false", "carts.converted = false"]
+    time: {column: carts.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: cart_abandonment_rate
+    label: Cart abandonment rate
+    synonyms: [abandoned carts, cart drop-off, conversion, drop-off]
+    owner: growth_owner
+    type: derived
+    expression: carts_abandoned / carts_created * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: cod_orders
+    label: COD orders
+    owner: finance_owner
+    type: count_distinct
+    distinct_key: orders.order_id
+    filters: ["orders.payment_method = 'COD'", "orders.status != 'failed'", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: cod_share
+    label: COD share
+    synonyms: [cash on delivery share, COD %]
+    owner: finance_owner
+    type: derived
+    expression: cod_orders / orders * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: shipped_shipments
+    label: Shipped shipments
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.shipped_at IS NOT NULL", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: rto_shipments
+    label: RTO shipments
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.shipment_status = 'rto'", "shipments.shipped_at IS NOT NULL", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: rto_rate
+    label: RTO rate
+    synonyms: [return to origin rate, RTO %, returns, return to origin, RTO]
+    owner: ops_owner
+    type: derived
+    expression: rto_shipments / shipped_shipments * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: returned_units
+    label: Returned units
+    owner: ops_owner
+    type: sum
+    entity: returns
+    expression: returns.returned_qty
+    filters: ["orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: delivered_units
+    label: Delivered units
+    owner: ops_owner
+    type: sum
+    entity: order_items
+    expression: order_items.qty
+    filters: ["orders.status = 'delivered'", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: return_rate
+    label: Return rate
+    synonyms: [customer return rate, product return rate, returns, returns %]
+    owner: ops_owner
+    type: derived
+    expression: returned_units / delivered_units * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: new_customers
+    label: New customers
+    synonyms: [first-time customers, first time buyers, naye customer, acquisitions]
+    owner: growth_owner
+    type: count_distinct
+    entity: orders
+    distinct_key: orders.customer_id
+    filters: ["orders.status != 'failed'", "orders.is_test = false", "orders.is_duplicate = false",
+              "orders.placed_at = customers.first_order_at"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: active_customers
+    label: Customers who ordered
+    owner: growth_owner
+    type: count_distinct
+    entity: orders
+    distinct_key: orders.customer_id
+    filters: ["orders.status != 'failed'", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+  - id: repeat_customers
+    label: Repeat customers
+    owner: growth_owner
+    type: count
+    entity: orders
+    per_entity: {keys: [orders.customer_id], having_distinct: orders.order_id, having_min: 2}
+    filters: ["orders.status != 'failed'", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: false
+  - id: repeat_purchase_rate
+    label: Repeat purchase rate
+    synonyms: [repeat rate, returning customer rate, retention]
+    owner: growth_owner
+    type: derived
+    expression: repeat_customers / active_customers * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: marketing_spend
+    label: Marketing spend
+    synonyms: [ad spend, spend]
+    owner: growth_owner
+    type: sum
+    entity: ad_spend
+    expression: ad_spend.spend
+    time: {column: ad_spend.spend_date, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: cac
+    label: Customer acquisition cost
+    synonyms: [CAC, cost per acquisition]
+    owner: growth_owner
+    type: ratio
+    numerator: marketing_spend
+    denominator: new_customers
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: attributed_revenue
+    label: Attributed revenue
+    owner: growth_owner
+    type: sum
+    entity: order_items
+    expression: order_items.item_net
+    filters: ["sessions.campaign_id IS NOT NULL", "orders.status NOT IN ('cancelled', 'failed')",
+              "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: up_good
+    additive: true
+  - id: roas
+    label: ROAS
+    synonyms: [return on ad spend]
+    owner: growth_owner
+    type: ratio
+    numerator: attributed_revenue
+    denominator: marketing_spend
+    unit: ratio
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: tat_total_days
+    label: Delivery days in transit
+    owner: ops_owner
+    type: sum
+    entity: shipments
+    duration: {start: shipments.shipped_at, end: shipments.delivered_at, unit: days}
+    filters: ["shipments.shipment_status = 'delivered'", "shipments.delivered_at IS NOT NULL",
+              "shipments.shipped_at IS NOT NULL", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+  - id: delivered_shipments
+    label: Delivered shipments
+    owner: ops_owner
+    type: count_distinct
+    entity: shipments
+    distinct_key: shipments.shipment_id
+    filters: ["shipments.shipment_status = 'delivered'", "shipments.delivered_at IS NOT NULL",
+              "shipments.shipped_at IS NOT NULL", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  # AVG(delivered_at - shipped_at) at order grain = total transit days / delivered shipments:
+  # the same value, and decomposable by mix and rate (ADR-045).
+  - id: delivery_tat_days
+    label: Delivery turnaround (days)
+    synonyms: [delivery TAT, delivery time, delivery turnaround, TAT]
+    owner: ops_owner
+    type: ratio
+    numerator: tat_total_days
+    denominator: delivered_shipments
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 60}
+  - id: coupon_discount
+    label: Coupon discount
+    synonyms: [promo discount, voucher discount, promo cost]
+    owner: finance_owner
+    type: sum
+    entity: orders
+    expression: orders.coupon_discount
+    filters: ["orders.status NOT IN ('cancelled', 'failed')", "orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+    allocate:
+      - {to: order_items, weight: order_items.item_net, label: "the order's items, in proportion to item value"}
+  - id: units_sold
+    label: Units sold
+    synonyms: [quantity, pieces, units]
+    owner: ops_owner
+    type: sum
+    entity: order_items
+    expression: order_items.qty
+    filters: ["orders.is_test = false", "orders.is_duplicate = false"]
+    time: {column: orders.placed_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: product, label: Product, column: products.title, key: products.product_id, synonyms: [item, SKU, listing], indexable: true, high_cardinality: true}
+  - {id: category, label: Category, column: products.category, synonyms: [collection, vertical], indexable: true}
+  - {id: state, label: State, column: orders.ship_state, synonyms: [region, rajya], indexable: true, org_binding: state,
+     scope_aliases: [visitor_state]}
+  - {id: utm_source, label: Traffic source, column: sessions.utm_source, synonyms: [source, channel, acquisition source], indexable: true}
+  - {id: device, label: Device, column: sessions.device_type, synonyms: [platform, device type], indexable: true}
+  - {id: payment_method, label: Payment method, column: orders.payment_method, synonyms: [payment type, payment mode], indexable: true}
+  - {id: coupon, label: Coupon, column: coupons.code, synonyms: [promo code, voucher], indexable: true, high_cardinality: true}
+  - {id: visitor_state, label: Visitor state, column: sessions.geo_state, synonyms: [visitor location]}  # not in XVI: scopes session metrics
+  - {id: campaign, label: Campaign, column: campaigns.campaign_name, synonyms: [campaign name, ad campaign], indexable: true}  # not in XVI: CAC/ROAS breakdowns
+  - {id: customer_name, label: Customer, column: customers.customer_name, pii: true}
+ambiguous_terms: [revenue, returns, conversion]

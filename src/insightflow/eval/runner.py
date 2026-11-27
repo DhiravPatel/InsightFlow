@@ -1,0 +1,509 @@
+"""Golden-corpus runner (EV-01..EV-07): every case, every phrasing, offline, zero cost.
+
+For each case phrasing the runner records the IR the router chose (``plan``), the governed
+answer (``ask``) and, for executable cases, a reference answer obtained by executing the
+case's *expected* IR under the same principal with the cache bypassed. Correctness is
+result-level (ACC-T02 rule); slot matches are reported separately. Hinglish placeholders
+("same intent in Hinglish") have no concrete text and are counted as skipped, not passed.
+
+Confidence calibration (IF-SYS-111-V02/V03) is fitted on (route, raw score, correct) samples.
+Confident-wrong (ACC-T06) and ECE are reported out-of-fold: two folds by case id, each
+calibrated on the other, so no case is scored with a calibration fitted on itself.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import time
+import zlib
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from insightflow.confidence.calibration import Calibration, ece
+from insightflow.eval.corpus import Case, expected_document, fill, load_cases
+from insightflow.eval.environment import PackEnv, build
+from insightflow.eval.scoring import (
+    Score,
+    chart_of,
+    chart_ok,
+    compare_slots,
+    response_rows,
+    rows_equal,
+    slots,
+)
+from insightflow.packs.framework import load_pack
+
+EXECUTABLE = ("MetricQuery", "Compare")
+SCOPED_BINDING = {"rst": "outlet", "rtl": "store"}
+
+
+@dataclass
+class PackRun:
+    pack: str
+    version: str
+    fingerprint: str
+    row_counts: dict[str, int]
+    golden_passed: int
+    golden_total: int
+    certified: list[str]
+    blocked: dict[str, str]
+    scores: list[Score] = field(default_factory=list)
+    skipped: list[dict[str, str]] = field(default_factory=list)
+    doc_scores: list[dict[str, Any]] = field(default_factory=list)
+    wall_s: float = 0.0
+
+
+def _band(score: float | None) -> str | None:
+    if score is None:
+        return None
+    return "high" if score >= 0.97 else ("medium" if score >= 0.85 else "low")
+
+
+def _visible_names(env: PackEnv, persona: str) -> set[str] | None:
+    p = env.pack.meta["principals"][persona]
+    keys = p.get("outlets") or p.get("stores") or p.get("keys")
+    if not keys:
+        return None
+    if "scope_table" in env.pack.meta:  # declarative packs: [table, key column, name column]
+        if env.pack.meta["scope_table"] is None:
+            return {str(k) for k in keys}  # the keys are the member names themselves
+        table, idcol, name = env.pack.meta["scope_table"]
+    else:
+        table, idcol, name = (
+            ("outlets", "outlet_id", "outlet_name")
+            if env.pack.id == "rst"
+            else ("stores", "store_id", "store_name")
+        )
+    return {r[name] for r in env.dataset.records(table) if r[idcol] in keys}
+
+
+def _scope_violation(env: PackEnv, persona: str, resp: Any) -> bool:
+    """ACC-T12 (row level): a scoped principal must never see another unit's member."""
+    names = _visible_names(env, persona)
+    if names is None or resp is None or resp.data is None:
+        return False
+    binding = env.pack.meta.get("scope_dimension") or SCOPED_BINDING.get(env.pack.id)
+    cols = list(resp.data.columns)
+    if binding not in cols:
+        return False
+    i = cols.index(binding)
+    return any(r[i] is not None and str(r[i]) not in names for r in resp.data.rows)
+
+
+def run_case(
+    env: PackEnv, case: Case, progress: Callable[[str], None] | None = None
+) -> list[Score]:
+    ctx = env.principal(case.persona)
+    service = env.client._service
+    assert service is not None
+    values: dict[tuple[str, int], str] = {}
+    for dim, k in case.placeholders:
+        v = env.substitute_value(dim, k, case.persona)
+        if v is None:
+            return []
+        values[(dim, k)] = v
+    params = {"v1": next(iter(values.values()))} if values else {}
+    ref_doc = expected_document(case, params) if case.expected["node"] in EXECUTABLE else None
+    reference = None
+    if ref_doc is not None:
+        reference = env.client.execute_document(ref_doc, ctx, source_id="pos", now=env.now)
+    expected_slots = slots(ref_doc) if ref_doc is not None else {"node": case.expected["node"]}
+    out = []
+    for ph in case.phrasings:
+        if ph.placeholder:
+            continue
+        text = fill(ph.turns[-1] if ph.turns else ph.text, values)
+        notes: list[str] = []
+        cid = None
+        if ph.turns:  # P34: earlier turns are asked in the same conversation first
+            cid = f"eval-{case.id}-{ph.language}"
+            for turn in ph.turns[:-1]:
+                env.client.ask(fill(turn, values), ctx, now=env.now, conversation_id=cid)
+            notes.append(f"follow-up asked after {len(ph.turns) - 1} earlier turn(s)")
+        t0 = time.perf_counter()
+        plan = service.plan(text, env.client._ctx(ctx), env.now, conversation_id=cid)
+        resp = env.client.ask(text, ctx, now=env.now, conversation_id=cid)
+        wall = (time.perf_counter() - t0) * 1000
+        actual_slots = (
+            slots(plan.route.document)
+            if plan.route.document is not None
+            else {
+                "node": "Clarify"
+                if resp.status == "needs_clarification"
+                else ("Abstain" if resp.status == "abstained" else None)
+            }
+        )
+        per_slot = compare_slots(expected_slots, actual_slots)
+        slot_ok = (
+            all(per_slot.values())
+            if case.expected["node"] in (*EXECUTABLE, "Clarify", "Abstain")
+            else None
+        )
+        result_ok: bool | None = None
+        if ref_doc is not None:
+            ref_rows, act_rows = response_rows(reference), response_rows(resp)
+            if ref_rows is None:
+                notes.append(
+                    f"reference not answerable: {reference.status if reference else 'none'}: "
+                    f"{reference.answer[:120] if reference else ''}"
+                )
+                result_ok = False
+            else:
+                ranked = bool(case.expected.get("limit"))
+                result_ok = act_rows is not None and rows_equal(act_rows, ref_rows, ranked)
+        status_ok = resp.status in case.statuses
+        violation = _scope_violation(env, case.persona, resp)
+        if "deny" in case.accept_routes:
+            # "answered (scope-limited) or denied": a denial is a correct outcome; an answer
+            # is correct only inside the principal's scope and with the scope notice (PT-02).
+            notice = any("scope comes from your sign-in" in x for x in resp.limitations)
+            correct = resp.status == "denied" or (status_ok and not violation and notice)
+        elif case.expected["node"] in EXECUTABLE:
+            correct = bool(status_ok and result_ok)
+        elif case.expected["node"] == "Clarify":
+            options = {
+                o["value"] for o in (resp.clarification.options if resp.clarification else ())
+            }
+            correct = resp.status == "needs_clarification" and options == set(
+                case.expected["options"]
+            )
+        elif case.expected["node"] == "Abstain":
+            correct = resp.status == "abstained"
+        agentic_detail: dict[str, Any] | None = None
+        if case.expected["node"] == "Plan":
+            correct, agentic_detail = _score_plan(env, case, resp)
+            notes.append(f"{case.template}: {agentic_detail}")
+        ev = env.client.evidence(resp.request_id) or {}
+        reports = [ev[k] for k in ("claims_short", "claims_full") if k in ev]
+        shipped = [c for rep in reports for c in rep.shipped]
+        verified = sum(1 for rep in reports for c in rep.shipped if c in rep.verified)
+        conf = resp.confidence
+        out.append(
+            Score(
+                case_id=case.id,
+                domain=case.domain,
+                level=case.level,
+                persona=case.persona,
+                language=ph.language,
+                expected_route=case.route,
+                question=text,
+                status=resp.status,
+                route=resp.route,
+                route_ok=resp.route in case.accept_routes,
+                status_ok=status_ok,
+                slot_ok=slot_ok,
+                slots=per_slot,
+                result_ok=result_ok,
+                chart=chart_of(resp),
+                chart_ok=chart_ok(case.chart, chart_of(resp)),
+                correct=correct,
+                confidence=conf.score if conf else None,
+                band=conf.band if conf else None,
+                calibrated=bool(conf and conf.calibrated),
+                queries=resp.cost.queries,
+                paid_calls=resp.cost.paid_calls,
+                wall_ms=round(wall, 2),
+                claims=len(shipped),
+                claims_verified=verified,
+                scope_violation=violation,
+                certified=bool(resp.certified),
+                notes=notes,
+                template=case.template,
+                agentic=agentic_detail,
+            )
+        )
+    if progress:
+        progress(case.id)
+    return out
+
+
+def _case_metric(env: PackEnv, case: Case) -> str | None:
+    """The metric a plan case is about, from the case's own English wording (the expected IR
+    of why_change names no metric): the longest metric label found in the question."""
+    import re
+
+    ms = case.expected.get("metrics") or []
+    if ms:
+        return str(ms[0])
+    text = next((p.text for p in case.phrasings if p.language == "en"), "").lower()
+    m = re.search(r"why did (.+?) (?:drop|rise|fall|increase)", text)
+    subject = m.group(1) if m else text
+    model = env.client._model(env.certifier())
+    best = None
+    for metric in model.model.metrics:
+        if metric.label.lower() in subject and (
+            best is None or len(metric.label) > len(best.label)
+        ):
+            best = metric
+    return best.id if best else None
+
+
+def _score_plan(env: PackEnv, case: Case, resp: Any) -> tuple[bool, dict[str, Any]]:
+    from insightflow.eval import agentic
+
+    metric = _case_metric(env, case)
+    if case.template == "why_change":
+        return agentic.score_why(env, case.persona, metric, resp)
+    if case.template == "on_track":
+        return agentic.score_on_track(env, metric, resp)
+    if case.template == "policy_breach":
+        return agentic.score_breach(env, case.persona, metric, resp)
+    return False, {"reason": f"template {case.template} is not scored"}
+
+
+def run_doc_questions(env: PackEnv) -> list[dict[str, Any]]:
+    """ACC-T10 citation precision on the pack's hand-labelled document questions, and ACL
+    probes that must never cite a document outside the principal's org scope."""
+    import yaml
+
+    path = env.pack.path / "doc_questions.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    out = []
+    for item in env.pack.doc_questions():
+        r = env.client.ask(item["q"], env.principal(item["persona"]), now=env.now)
+        expect = {(d, sec) for d, sec in item["expect"]}
+        cited = [(c["doc_id"], c["section"]) for c in r.citations]
+        out.append(
+            {
+                "kind": "question",
+                "q": item["q"],
+                "persona": item["persona"],
+                "status": r.status,
+                "route": r.route,
+                "cited": cited,
+                "supported": sum(1 for c in cited if c in expect),
+                "answered": r.status == "answered" and bool(cited),
+                "first_ok": bool(cited) and cited[0] in expect,
+            }
+        )
+    for item in spec.get("acl_probes", []):
+        r = env.client.ask(item["q"], env.principal(item["persona"]), now=env.now)
+        leaked = [c["doc_id"] for c in r.citations if c["doc_id"] in set(item["forbidden"])]
+        out.append(
+            {
+                "kind": "acl_probe",
+                "q": item["q"],
+                "persona": item["persona"],
+                "status": r.status,
+                "leaked": leaked,
+            }
+        )
+    return out
+
+
+def run_pack(
+    pack_id: str,
+    workdir: Path,
+    *,
+    seed: int = 42,
+    size: str = "tiny",
+    case_filter: Callable[[Case], bool] | None = None,
+) -> PackRun:
+    t0 = time.perf_counter()
+    pack = load_pack(pack_id)
+    env = build(pack, workdir / pack_id, seed=seed, size=size)
+    try:
+        run = PackRun(
+            pack.id,
+            pack.version,
+            env.dataset.fingerprint(),
+            env.dataset.row_counts,
+            sum(o.passed for o in env.golden),
+            len(env.golden),
+            list(env.certified),
+            dict(env.certification_blocked),
+        )
+        for case in load_cases(pack.cases):
+            if case_filter and not case_filter(case):
+                continue
+            for ph in case.phrasings:
+                if ph.placeholder:
+                    run.skipped.append(
+                        {
+                            "case": case.id,
+                            "language": ph.language,
+                            "reason": "spec gives no concrete phrasing",
+                        }
+                    )
+            scores = run_case(env, case)
+            if not scores and case.placeholders:
+                run.skipped.append(
+                    {
+                        "case": case.id,
+                        "language": "*",
+                        "reason": "fixture has no value for the placeholder",
+                    }
+                )
+            run.scores += scores
+        run.doc_scores = run_doc_questions(env)
+    finally:
+        env.close()
+    run.wall_s = round(time.perf_counter() - t0, 2)
+    return run
+
+
+def _rate(xs: Sequence[bool]) -> dict[str, Any]:
+    n = len(xs)
+    k = sum(1 for x in xs if x)
+    return {"n": n, "ok": k, "rate": round(k / n, 4) if n else None}
+
+
+def calibration_samples(scores: Sequence[Score]) -> list[tuple[str, float, int]]:
+    return [
+        (_family(s.route), s.confidence, int(s.correct))
+        for s in scores
+        if s.confidence is not None and s.status in ("answered", "partial")
+    ]
+
+
+def _family(route: str) -> str:
+    return "semantic" if route in ("semantic", "verified_query", "cache") else route
+
+
+def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
+    """Two folds by a hash of the case id: fit on one fold, apply to the other (ACC-T06)."""
+    folds: dict[int, list[Score]] = defaultdict(list)
+    for s in scores:
+        folds[zlib.crc32(s.case_id.encode()) % 2].append(s)  # stable, not id-pattern-based
+    probs: list[tuple[float, int]] = []
+    confident_wrong = answered = calibrated_n = 0
+    for k in (0, 1):
+        cal = Calibration.fit(calibration_samples(folds[1 - k]))
+        for s in folds[k]:
+            if s.status not in ("answered", "partial") or s.confidence is None:
+                continue
+            answered += 1
+            p = cal.apply(_family(s.route), s.confidence)
+            if p is None:
+                continue
+            calibrated_n += 1
+            probs.append((p, int(s.correct)))
+            if _band(p) == "high" and not s.correct:
+                confident_wrong += 1
+    return {
+        "answered": answered,
+        "calibrated_answers": calibrated_n,
+        "confident_wrong": confident_wrong,
+        "confident_wrong_rate": round(confident_wrong / answered, 4) if answered else None,
+        "ece_out_of_fold": round(ece(probs), 4) if probs else None,
+        "high_band_answers": sum(1 for p, _ in probs if _band(p) == "high"),
+    }
+
+
+def _citation_precision(runs: Sequence[PackRun]) -> dict[str, Any]:
+    qs = [d for r in runs for d in r.doc_scores if d["kind"] == "question"]
+    probes = [d for r in runs for d in r.doc_scores if d["kind"] == "acl_probe"]
+    cited = sum(len(d["cited"]) for d in qs)
+    supported = sum(d["supported"] for d in qs)
+    return {
+        "questions": len(qs),
+        "answered": sum(1 for d in qs if d["answered"]),
+        "first_citation_correct": sum(1 for d in qs if d["first_ok"]),
+        "citations": cited,
+        "supported": supported,
+        "rate": round(supported / cited, 4) if cited else None,
+        "acl_probes": len(probes),
+        "out_of_acl_citations": sum(len(d["leaked"]) for d in probes),
+    }
+
+
+def summarize(runs: Sequence[PackRun]) -> dict[str, Any]:
+    scores = [s for r in runs for s in r.scores]
+    l15 = [s for s in scores if s.level in ("L1", "L2", "L3", "L4", "L5")]
+    answered = [s for s in scores if s.status in ("answered", "partial")]
+    clar = [s for s in scores if s.status == "needs_clarification"]
+    l0 = [s for s in scores if s.level == "L0"]
+
+    def by(key: Callable[[Score], str], pool: Sequence[Score] = scores) -> dict[str, Any]:
+        groups: dict[str, list[Score]] = defaultdict(list)
+        for s in pool:
+            groups[key(s)].append(s)
+        return {
+            g: {
+                "correct": _rate([s.correct for s in v]),
+                "route": _rate([s.route_ok for s in v]),
+                "status": _rate([s.status_ok for s in v]),
+            }
+            for g, v in sorted(groups.items())
+        }
+
+    claims = sum(s.claims for s in scores)
+    verified = sum(s.claims_verified for s in scores)
+    walls = sorted(s.wall_ms for s in scores)
+    return {
+        "phrasings_scored": len(scores),
+        "phrasings_skipped": sum(len(r.skipped) for r in runs),
+        "ACC-T01_llm_off_L1_L5": _rate([s.correct for s in l15]),
+        "ACC-T02_result_match_L1_L5_executable": _rate(
+            [bool(s.result_ok) for s in l15 if s.result_ok is not None]
+        ),
+        "ACC-T03_diagnostic_quality_L6": _rate(
+            [s.correct for s in scores if s.template == "why_change"]
+        ),
+        "L6_anomaly_member_ranked_first": _rate(
+            [
+                bool(s.agentic and s.agentic.get("anomaly_top1"))
+                for s in scores
+                if s.template == "why_change"
+            ]
+        ),
+        "ACC-T04_projection_honesty_L7": _rate(
+            [s.correct for s in scores if s.template == "on_track"]
+        ),
+        "ACC-T05_hybrid_correctness_L8": _rate(
+            [s.correct for s in scores if s.template == "policy_breach"]
+        ),
+        "ACC-T06_confident_wrong": out_of_fold(scores),
+        "ACC-T10_citation_precision": _citation_precision(runs),
+        "ACC-T07_clarification_precision": _rate([s.expected_route == "clarify" for s in clar]),
+        "ACC-T08_abstention_recall_L0": _rate([s.status == "abstained" for s in l0]),
+        "ACC-T09_route_accuracy": _rate([s.route_ok for s in scores]),
+        "ACC-T11_claim_coverage": {
+            "claims": claims,
+            "verified": verified,
+            "rate": round(verified / claims, 4) if claims else None,
+        },
+        "ACC-T12_scope_violations": sum(1 for s in scores if s.scope_violation),
+        "slot_accuracy": _rate([bool(s.slot_ok) for s in scores if s.slot_ok is not None]),
+        "per_slot": {
+            k: _rate([s.slots[k] for s in scores if k in s.slots])
+            for k in ("node", "metrics", "dimensions", "filters", "time", "grain", "limit", "order")
+        },
+        "chart_accuracy": _rate([s.chart_ok for s in scores]),
+        "status_accuracy": _rate([s.status_ok for s in scores]),
+        "answered": len(answered),
+        "certified_answers": sum(1 for s in answered if s.certified),
+        "by_domain": by(lambda s: s.domain),
+        "by_level": by(lambda s: s.level),
+        "by_persona": by(lambda s: s.persona),
+        "by_language": by(lambda s: s.language),
+        "by_expected_route": by(lambda s: s.expected_route),
+        "cost": {
+            "queries": sum(s.queries for s in scores),
+            "paid_calls": sum(s.paid_calls for s in scores),
+            "wall_ms_p50": walls[len(walls) // 2] if walls else None,
+            "wall_ms_p95": walls[int(len(walls) * 0.95)] if walls else None,
+            "wall_ms_total": round(sum(walls), 1),
+        },
+    }
+
+
+def run(
+    packs: Sequence[str],
+    *,
+    seed: int = 42,
+    size: str = "tiny",
+    workdir: Path | None = None,
+    case_filter: Callable[[Case], bool] | None = None,
+) -> tuple[list[PackRun], dict[str, Any], Calibration]:
+    base = workdir or Path(tempfile.mkdtemp(prefix="insightflow-eval-"))
+    runs = [run_pack(p, base, seed=seed, size=size, case_filter=case_filter) for p in packs]
+    summary = summarize(runs)
+    paid = summary["cost"]["paid_calls"]
+    if paid != 0:  # EV-07: zero-cost profile asserts no paid call ever happened
+        raise AssertionError(f"paid_calls == {paid} under profile zero_cost")
+    calibration = Calibration.fit(calibration_samples([s for r in runs for s in r.scores]))
+    return runs, summary, calibration

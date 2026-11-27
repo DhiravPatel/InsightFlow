@@ -173,6 +173,8 @@ class CompiledQuery:
     warnings: tuple[str, ...] = ()
     assumptions: tuple[str, ...] = ()
     ir_node_id: str | None = None
+    #: Resolved time window as ISO wall-clock bounds in the principal's zone (start, end).
+    window: tuple[str, str] | None = None
     compiler_version: str = ""
 
     def verify_seal(self) -> None:

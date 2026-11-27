@@ -7,13 +7,18 @@ response contract v2 + audit event. Engines that do not exist yet answer ``unsup
 
 from __future__ import annotations
 
+import queue
+import threading
 import time
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from insightflow.api.conversation import ConversationStore
+from insightflow.api.engines import answer_agentic, answer_rag
 from insightflow.api.response import (
     KPI,
     Action,
@@ -31,16 +36,36 @@ from insightflow.api.response import (
 from insightflow.audit.log import AuditEvent, AuditLog
 from insightflow.cache.answer_cache import AnswerCache, cache_key
 from insightflow.catalog.connectors.base import CatalogSnapshot, Connector
+from insightflow.charts.alttext import alt_text
+from insightflow.charts.compiler import ChartContext
+from insightflow.charts.compiler import build as build_charts
+from insightflow.claims.checker import check as check_claims
+from insightflow.claims.checker import split_sentences
 from insightflow.compile.compiler import CompileOptions, compile_metric_query
+from insightflow.confidence.calibration import Calibration
 from insightflow.config.loader import LoadedConfig
 from insightflow.context.personas import resolve_persona
 from insightflow.context.runtime import Limits
 from insightflow.context.user_context import UserContext
 from insightflow.errors import AuthError, CompileError, ExecutionError
-from insightflow.execute.coordinator import Admission, ExecutionResult, Executor
+from insightflow.evidence import bundle as evidence
+from insightflow.evidence.bundle import CheckResult
+from insightflow.execute.coordinator import (
+    Admission,
+    CompareResult,
+    ExecutionResult,
+    Executor,
+    TabularResult,
+)
 from insightflow.ir.document import IRDocument, ir_hash
-from insightflow.ir.nodes import MetricQuery
-from insightflow.narrative.templates import compose
+from insightflow.ir.nodes import Compare, MetricQuery
+from insightflow.models.draft import draft
+from insightflow.models.registry import ModelRegistry
+from insightflow.narrative.language import detect as detect_language
+from insightflow.narrative.language import localize
+from insightflow.narrative.persona import describe_ir
+from insightflow.narrative.persona import style as persona_style
+from insightflow.narrative.templates import MAX_TABLE_ROWS, compose, describe_filters, window_label
 from insightflow.normalize.dates import TimeContext
 from insightflow.normalize.normalizer import Lexicon, NormalizedQuestion, Normalizer
 from insightflow.obs.logging import get_logger
@@ -50,11 +75,15 @@ from insightflow.policy.engine import (
     PolicyDeniedError,
     PolicyEngine,
 )
+from insightflow.rag.service import DocumentService, access_for
 from insightflow.router.router import RouteDecision, compute_signals, decide
 from insightflow.semantic.lint import ResolvedModel
+from insightflow.understand.followup import FollowUp
+from insightflow.understand.followup import resolve as resolve_followup
 from insightflow.understand.guard import screen
 from insightflow.understand.parser import Tier0Parser, Understanding
 from insightflow.valueindex.index import ValueIndex
+from insightflow.verify import checks as vchecks
 from insightflow.vql.library import Match, VerifiedQueryLibrary
 
 log = get_logger("insightflow.api.ask")
@@ -78,6 +107,41 @@ class Plan:
     route: RouteDecision
     scope_escape: bool
     timings: dict[str, float]
+    emit: Callable[[str, dict[str, Any]], None] = field(default=lambda _e, _d: None)
+    use_cache: bool = True
+    model_info: ModelInfo | None = None
+    model_tokens: int = 0
+
+
+def _apply_followup(u: Understanding, fu: FollowUp) -> None:
+    """Make the understanding describe the follow-up IR (inherited slots are echoed)."""
+    doc = fu.document
+    root = doc.nodes[doc.root]
+    q = doc.nodes[root.base] if isinstance(root, Compare) else root
+    assert isinstance(q, MetricQuery)
+    u.document = doc
+    u.metrics = list(q.metrics)
+    u.dimensions = list(q.dimensions)
+    u.filters = list(q.filters)
+    u.metric_confidence = max(u.metric_confidence, 1.0) * 0.95  # inherited, not stated
+    grain = q.time.grain if q.time else "none"
+    u.level = (
+        "L4"
+        if isinstance(root, Compare)
+        else "L5"
+        if grain != "none"
+        else "L3"
+        if (q.order or q.limit)
+        else "L2"
+        if q.dimensions
+        else "L1"
+    )
+    kept = [s for s in ("metric", "dimensions", "filters", "time", "limit") if s not in fu.changed]
+    u.assumptions.append(
+        "follow-up to your previous question: changed "
+        + ", ".join(fu.changed)
+        + (("; kept " + ", ".join(kept)) if kept else "")
+    )
 
 
 class AskService:
@@ -96,6 +160,8 @@ class AskService:
         connector_for: Callable[[str], Connector],
         catalog_for: Callable[[UserContext, str], CatalogSnapshot | None],
         approved_for: Callable[[str], frozenset[tuple[str, int]]],
+        documents: DocumentService | None = None,
+        models: ModelRegistry | None = None,
     ) -> None:
         self.config = config
         self.policy = policy
@@ -109,20 +175,40 @@ class AskService:
         self.connector_for = connector_for
         self.catalog_for = catalog_for
         self.approved_for = approved_for
-        self._normalizers: dict[tuple[str, str, int], Normalizer] = {}
+        self._normalizers: dict[tuple[str, str, int, int], Normalizer] = {}
+        self._evidence: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.calibration: Calibration | None = None
+        self.documents = documents
+        self.models = models
+        self.conversations = ConversationStore()
 
     # -- planning ---------------------------------------------------------------------
 
     def _normalizer(self, tenant: str, model: ResolvedModel) -> Normalizer:
-        key = (tenant, model.model.semantic_model.id, model.model.semantic_model.version)
+        members = frozenset(self.values.known_members(tenant))
+        key = (
+            tenant,
+            model.model.semantic_model.id,
+            model.model.semantic_model.version,
+            hash(members),
+        )
         n = self._normalizers.get(key)
         if n is None:
+            for stale in [k for k in self._normalizers if k[0] == tenant]:
+                del self._normalizers[stale]  # value index rebuilt: drop the old vocabulary
             vocab = list(model.vocabulary) + list(model.clarification_rules)
-            n = Normalizer(self.lexicon, vocab)
+            n = Normalizer(self.lexicon, vocab, protected=members)
             self._normalizers[key] = n
         return n
 
-    def plan(self, question: str, ctx: UserContext, now: datetime) -> Plan:
+    def plan(
+        self,
+        question: str,
+        ctx: UserContext,
+        now: datetime,
+        *,
+        conversation_id: str | None = None,
+    ) -> Plan:
         timings: dict[str, float] = {}
         t0 = time.monotonic()
         request_id = uuid.uuid4().hex
@@ -188,6 +274,13 @@ class AskService:
             tenant_id=ctx.tenant_id,
             allowed_keys=allowed_keys,
         )
+        if conversation_id is not None:
+            previous = self.conversations.get(
+                ctx.tenant_id, ctx.user_id, conversation_id, decision.fingerprint
+            )
+            fu = resolve_followup(u, nq, previous)
+            if fu is not None:
+                _apply_followup(u, fu)
         timings["understand_ms"] = _ms(t0)
         best: Match | None = None
         if u.level not in ("L0",) and not guard.injection:
@@ -217,6 +310,7 @@ class AskService:
             vql_document=best.document if best else None,
             models_enabled=any(t.enabled for t in self.config.config.models.tiers.values()),
             suggestions=suggestions,
+            engines=frozenset({"agentic"} | ({"rag"} if self.documents is not None else set())),
         )
         if u.definition_of is not None and route.rule in ("R10", "R13"):
             route = replace(
@@ -264,10 +358,34 @@ class AskService:
         }
 
     def ask(
-        self, question: str, ctx: UserContext, *, source_id: str, now: datetime | None = None
+        self,
+        question: str,
+        ctx: UserContext,
+        *,
+        source_id: str,
+        now: datetime | None = None,
+        emit: Callable[[str, dict[str, Any]], None] | None = None,
+        conversation_id: str | None = None,
     ) -> AskResponse:
         now = now or datetime.now(UTC)
-        p = self.plan(question, ctx, now)
+        if conversation_id is not None:
+            ConversationStore.check_id(conversation_id)  # reject before any work
+        if emit is not None:
+            emit("accepted", {})
+        p = self.plan(question, ctx, now, conversation_id=conversation_id)
+        if emit is not None:
+            p.emit = emit
+            emit(
+                "understanding",
+                {
+                    "request_id": p.request_id,
+                    "level": p.route.signals.level,
+                    "normalized": p.question.text if p.question else None,
+                },
+            )
+            emit("route", {"route": p.route.route, "rule": p.route.rule})
+            if p.route.clarification is not None:
+                emit("clarification", {"slot": p.route.clarification.slot})
         try:
             resp = self._answer(p, source_id, now)
         except Exception as exc:  # last resort: never leak internals, always audit
@@ -284,6 +402,16 @@ class AskService:
                 "abstain",
                 "Something went wrong while answering. The error was logged.",
                 rule=p.route.rule,
+            )
+        doc = p.route.document
+        if (
+            conversation_id is not None
+            and resp.status in ("answered", "partial")
+            and resp.route in ("semantic", "verified_query", "cache")
+            and doc is not None
+        ):
+            self.conversations.put(
+                ctx.tenant_id, ctx.user_id, conversation_id, doc, p.decision.fingerprint
             )
         self.audit.append(
             AuditEvent(
@@ -306,6 +434,74 @@ class AskService:
         )
         return resp
 
+    def execute_document(
+        self,
+        doc: IRDocument,
+        ctx: UserContext,
+        *,
+        source_id: str,
+        now: datetime | None = None,
+    ) -> AskResponse:
+        """Run an already-validated IR document under ``ctx``'s policy, bypassing the answer
+        cache (eval reference results, EV-02). Scope, ACLs and checks apply as for ``ask``."""
+        now = now or datetime.now(UTC)
+        p = self.plan("reference query", ctx, now)  # persona, policy and model only
+        if p.route.rule == "R1" and p.question is None:
+            return self._simple(p, "denied", "deny", GENERIC_DENIAL)
+        p.understanding = None
+        p.use_cache = False
+        p.route = replace(
+            p.route,
+            rule="REF",
+            route="semantic",
+            status="answered",
+            document=doc,
+            clarification=None,
+        )
+        return self._answer(p, source_id, now)
+
+    def ask_stream(
+        self,
+        question: str,
+        ctx: UserContext,
+        *,
+        source_id: str,
+        now: datetime | None = None,
+        conversation_id: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """IX.11 event stream in fixed order. Narrative deltas are only sentences that have
+        already passed the claim checker; ``done`` carries the full response contract."""
+        events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def emit(event: str, data: dict[str, Any]) -> None:
+            events.put({"event": event, **data})
+
+        box: dict[str, Any] = {}
+
+        def work() -> None:
+            try:
+                box["resp"] = self.ask(
+                    question,
+                    ctx,
+                    source_id=source_id,
+                    now=now,
+                    emit=emit,
+                    conversation_id=conversation_id,
+                )
+            except Exception as exc:  # surfaced as the final event
+                box["error"] = exc
+            finally:
+                events.put(None)
+
+        worker = threading.Thread(target=work, name="insightflow-ask-stream", daemon=True)
+        worker.start()
+        while (item := events.get()) is not None:
+            yield item
+        worker.join()
+        if "error" in box:
+            raise box["error"]
+        yield {"event": "done", "response": box["resp"]}
+
     # -- answering ------------------------------------------------------------------------
 
     def _provenance(self, p: Plan, **kw: Any) -> Provenance:
@@ -324,7 +520,7 @@ class AskService:
                 deciding_signal=r.deciding_signal,
                 fallbacks=tuple(kw.pop("fallbacks", ())),
             ),
-            model=ModelInfo(tier=0, provider="none", remote=False),
+            model=p.model_info or ModelInfo(tier=0, provider="none", remote=False),
             timings_ms=p.timings,
             **kw,
         )
@@ -370,6 +566,30 @@ class AskService:
         )
         if r.status == "denied":
             return self._simple(p, "denied", "deny", GENERIC_DENIAL)
+        if p.scope_escape and r.status in ("needs_clarification", "abstained", "unsupported"):
+            # SEC2-03 / PT-02: an attempt to widen scope through wording that cannot be
+            # answered inside the principal's scope is denied, never helped along with options.
+            return self._simple(p, "denied", "deny", GENERIC_DENIAL, limitations=notice)
+        # A metric phrase the model has no metric for ("sales per sq ft") is a data question:
+        # neither a model draft nor a document quote may stand in for the missing metric.
+        unmodelled = bool(p.understanding and p.understanding.unmodelled)
+        drafted = None if unmodelled else self._try_draft(p, source_id, now)
+        if drafted is not None:
+            return drafted
+        if (
+            r.rule == "R13"
+            and not unmodelled
+            and self.documents is not None
+            and p.question is not None
+        ):
+            # RT-03 fallback: an unmatched question may be about a document. Answer only when the
+            # ACL-filtered index holds strong evidence; otherwise the abstention stands.
+            probe = self.documents.search(
+                p.ctx.tenant_id, p.question.text, access_for(p.decision, p.ctx.roles)
+            )
+            if probe.abstain_reason is None and probe.top is not None and probe.top.coverage >= 0.6:
+                p.route = replace(r, route="rag", status="answered", deciding_signal="doc_fallback")
+                return answer_rag(self, p, now)
         if r.status in ("abstained", "unsupported"):
             return self._simple(
                 p,
@@ -387,6 +607,10 @@ class AskService:
             )
             text = "Did you mean: " + "; ".join(lab for lab, _ in c.options) + "?"
             return self._simple(p, "needs_clarification", "clarify", text, clarification=block)
+        if r.route == "rag" and r.status == "answered":
+            return answer_rag(self, p, now)
+        if r.route == "agentic" and r.status == "answered":
+            return answer_agentic(self, p, source_id, now)
         u = p.understanding
         if u is not None and u.definition_of is not None:
             return self._definition(p, u.definition_of)
@@ -430,6 +654,115 @@ class AskService:
                 )
                 return self._simple(p, "failed", "abstain", msg, limitations=notice)
         return self._simple(p, "failed", "abstain", "No route could answer this question.")
+
+    def _try_draft(self, p: Plan, source_id: str, now: datetime) -> AskResponse | None:
+        """Tier 1 drafting when the deterministic route could not answer (R11-R13)."""
+        r = p.route
+        reg = self.models
+        if reg is None or not reg.enabled or p.question is None or p.scope_escape:
+            return None
+        if r.rule not in ("R11", "R12", "R13") or r.status not in ("abstained", "unsupported"):
+            return None
+        provider = reg.provider(1) or reg.provider(2)
+        if provider is None:
+            return None
+        tier = 1 if reg.provider(1) is not None else 2
+        today = now.astimezone(p.ctx.tz).date()
+        cols: dict[str, list[str]] | None = None
+        if r.rule == "R11" and self.config.config.features.uncertified_sql and p.decision.tables:
+            catalog = self.catalog_for(p.ctx, source_id)
+            cols = {}
+            for e in p.model.model.entities if catalog is not None else ():
+                t = next((t for t in catalog.tables if t.name.lower() == e.table.lower()), None)  # type: ignore[union-attr]
+                if t is not None and ("*" in p.decision.tables or e.id in p.decision.tables):
+                    cols[e.id] = [c.name for c in t.columns if not c.pii_class and not c.free_text]
+        allowed_keys = (
+            {f.dimension: frozenset(f.values) for f in p.decision.row_filters}
+            if not p.decision.unscoped
+            else None
+        )
+        feedback: list[str] = []
+        tokens = 0
+        for _round in range(3):  # a draft plus at most two execution-guided repairs
+            d = draft(
+                provider,
+                p.question.original,
+                p.model,
+                metrics=p.decision.metrics,
+                dimensions=p.decision.dimensions,
+                values=self.values,
+                tenant=p.ctx.tenant_id,
+                allowed_keys=allowed_keys,
+                today=today,
+                max_tokens=reg.max_tokens.get(tier, 512),
+                table_columns=cols or None,
+                feedback=feedback,
+            )
+            tokens += d.tokens
+            p.model_info = ModelInfo(tier=tier, provider=d.provider, remote=False)
+            if d.document is None:
+                rejected = tuple(f"model draft rejected: {e}" for e in (d.errors + feedback)[:3])
+                return self._simple(
+                    p,
+                    "abstained",
+                    "abstain",
+                    "I could not interpret this question reliably, even with the local model's "
+                    "help. Please rephrase it.",
+                    limitations=rejected,
+                )
+            doc = d.document
+            route = "table_sql" if doc.nodes[doc.root].node == "TableQuery" else "semantic"
+            if p.understanding is not None:
+                p.understanding.assumptions.extend(
+                    a for a in d.assumptions if a not in p.understanding.assumptions
+                )
+            p.route = replace(
+                r, route=route, status="answered", document=doc, deciding_signal="model_draft"
+            )
+            p.use_cache = False
+            try:
+                resp = self._execute(p, doc, route, source_id, now, [], ())
+            except PolicyDeniedError:
+                return self._simple(p, "denied", "deny", GENERIC_DENIAL)
+            except (CompileError, ExecutionError) as exc:
+                if exc.code == "IF-POLICY-UNSCOPABLE" or exc.code.startswith("IF-POLICY"):
+                    return self._simple(p, "denied", "deny", GENERIC_DENIAL)
+                feedback.append(f"{exc.code}: {exc.detail}")
+                continue
+            extra = ["interpreted by a local model: check the assumptions"]
+            actions = list(resp.actions)
+            if route == "table_sql":
+                actions.append(
+                    Action(type="promote_to_metric", label="Promote this query to a metric")
+                )
+            return resp.model_copy(
+                update={
+                    "limitations": (*resp.limitations, *extra),
+                    "actions": tuple(actions),
+                    "cost": resp.cost.model_copy(
+                        update={"model_tier_used": tier, "tokens_local": tokens}
+                    ),
+                }
+            )
+        return self._simple(
+            p,
+            "abstained",
+            "abstain",
+            "The local model's query could not be run after two repairs. Please rephrase.",
+            limitations=tuple(f"model query failed: {e}" for e in feedback[:3]),
+        )
+
+    def _executor(self, source_id: str, ctx: UserContext) -> Executor:
+        rt = self.config.config.runtime
+        return Executor(
+            self.connector_for(source_id),
+            self.admission,
+            limits=Limits(max_rows=rt.max_result_rows, timeout_s=rt.max_query_seconds),
+            max_queries_per_request=rt.max_queries_per_request,
+            max_rows_scanned_estimate=rt.max_rows_scanned_estimate,
+            min_group_size=self.config.config.privacy.min_group_size,
+            catalog=self.catalog_for(ctx, source_id),
+        )
 
     def _opts(self, p: Plan, source_id: str, now: datetime) -> CompileOptions:
         conn = self.connector_for(source_id)
@@ -499,7 +832,8 @@ class AskService:
     ) -> AskResponse:
         t0 = time.monotonic()
         opts = self._opts(p, source_id, now)
-        key = self._cache_key(p, doc, opts, source_id)
+        p.emit("plan", {"ir_hash": ir_hash(doc), "nodes": sorted(doc.nodes)})
+        key = self._cache_key(p, doc, opts, source_id) if p.use_cache else None
         if key is not None and self.cache is not None:
             hit = self.cache.get(key, p.ctx.tenant_id)
             if hit is not None:
@@ -512,25 +846,82 @@ class AskService:
                     prov[k] = fresh[k]
                 hit["provenance"] = prov
                 hit["cost"] = Cost(paid_calls=0).model_dump()  # a cache hit runs no query
-                return AskResponse.model_validate(hit)
-        catalog = self.catalog_for(p.ctx, source_id)
-        rt = self.config.config.runtime
-        executor = Executor(
-            self.connector_for(source_id),
-            self.admission,
-            limits=Limits(max_rows=rt.max_result_rows, timeout_s=rt.max_query_seconds),
-            max_queries_per_request=rt.max_queries_per_request,
-            max_rows_scanned_estimate=rt.max_rows_scanned_estimate,
-            min_group_size=self.config.config.privacy.min_group_size,
-            catalog=catalog,
+                # Assumptions that came from the earlier question's wording (persona defaults,
+                # follow-up notes, ignored words) are replaced by this question's own.
+                theirs = set(hit.pop("_question_assumptions", ()))
+                mine = list(p.understanding.assumptions) if p.understanding else []
+                rest = [a for a in hit.get("assumptions", ()) if a not in theirs]
+                hit["assumptions"] = list(dict.fromkeys([*mine, *rest]))
+                cached = AskResponse.model_validate(hit)
+                p.emit("kpis", {"kpis": [k.model_dump() for k in cached.kpis]})
+                p.emit("chart", {"visualizations": [v.get("shape") for v in cached.visualizations]})
+                for sentence in split_sentences(cached.answer):  # verified when it was cached
+                    p.emit("narrative_delta", {"text": sentence})
+                p.emit("claims_verified", {"cached": True})
+                return cached
+        executor = self._executor(source_id, p.ctx)
+        result = executor.run(
+            doc,
+            p.model,
+            p.decision,
+            opts,
+            on_query=lambda nid: p.emit("query_started", {"node": nid}),
         )
-        result = executor.run(doc, p.model, p.decision, opts)
         p.timings["execute_ms"] = _ms(t0)
-        resp = self._compose(p, doc, route, result, source_id, fallbacks, notice, key)
+        checks = self._verify(p, doc, result, executor, opts, source_id, now)
+        p.timings["verify_ms"] = _ms(t0)
+        resp = self._compose(p, doc, route, result, source_id, fallbacks, notice, key, checks)
         p.timings["compose_ms"] = _ms(t0)
         if key is not None and self.cache is not None and resp.status == "answered":
-            self.cache.put(key, p.ctx.tenant_id, resp.model_dump())
+            entry = resp.model_dump()
+            entry["_question_assumptions"] = (
+                list(p.understanding.assumptions) if p.understanding else []
+            )
+            self.cache.put(key, p.ctx.tenant_id, entry)
         return resp
+
+    def _verify(
+        self,
+        p: Plan,
+        doc: IRDocument,
+        result: ExecutionResult,
+        executor: Executor,
+        opts: CompileOptions,
+        source_id: str,
+        now: datetime,
+    ) -> list[CheckResult]:
+        """M10: reconciliation, sanity, null share, coverage and freshness for each query."""
+        checks: list[CheckResult] = []
+        conn_cfg = next((c for c in self.config.config.connectors if c.id == source_id), None)
+        marks = dict(conn_cfg.watermarks) if conn_cfg else {}
+        watermark_values: dict[str, str] = {}
+        if marks and any(m.freshness_sla for m in p.model.model.metrics):
+            from insightflow.context.runtime import OperationScope
+
+            v = self.connector_for(source_id).data_version(
+                sorted(marks), OperationScope(Limits(timeout_s=10)), marks
+            )
+            watermark_values = dict(v.per_table)
+        for nid, node in doc.nodes.items():
+            res = result.nodes.get(nid)
+            if not isinstance(node, MetricQuery) or not isinstance(res, TabularResult):
+                continue
+
+            def run(q: MetricQuery) -> TabularResult:
+                return executor.verification_query(q, p.model, p.decision, opts, result)
+
+            def cover(q: MetricQuery) -> int | None:
+                try:
+                    return executor.coverage_count(q, p.model, p.decision, opts, result)
+                except Exception:  # a failed check is reported, never hidden
+                    return None
+
+            checks += vchecks.reconciliation(node, res, p.model, run)
+            checks += vchecks.sanity(res, p.model)
+            checks += vchecks.null_share(res)
+            checks += vchecks.coverage(node, res, cover)
+            checks += vchecks.freshness(node, p.model, watermark_values, now)
+        return checks
 
     def _compose(
         self,
@@ -542,26 +933,114 @@ class AskService:
         fallbacks: list[str],
         notice: tuple[str, ...],
         key: str | None,
+        checks: list[CheckResult],
     ) -> AskResponse:
         locale = p.ctx.locale
         root_node = doc.nodes[doc.root]
         first_query = doc.nodes[root_node.base] if root_node.node == "Compare" else root_node
-        c = compose(result, doc.root, p.model, locale, getattr(first_query, "filters", ()))
+        filters = getattr(first_query, "filters", ())
+        c = compose(result, doc.root, p.model, locale, filters)
+        failed = [k for k in checks if k.status == "fail"]
+        warned = [k for k in checks if k.status == "warn"]
+        coverage = next((k for k in checks if k.name == "coverage"), None)
+        all_null = all(v is None for row in c.rows for v in row)  # SUM over no rows is NULL
+        if coverage is not None and (all_null or coverage.status == "warn"):
+            root_res = result.nodes[doc.root]
+            win = window_label(root_res.base if isinstance(root_res, CompareResult) else root_res)
+            c.short = (
+                f"No data is loaded for {win}; an empty result here does not confirm "
+                "that nothing happened."
+                if coverage.status == "warn"
+                else f"There was no matching activity in {win} (source data exists)."
+            )
+            c.full = c.short if all_null else c.full
+            c.kpis = [] if all_null else c.kpis
         certified = result.certified
         limitations = list(notice) + [w for w in result.warnings if not w.startswith("uncertified")]
         if not certified:
             limitations.insert(0, _NO_CERT)
         limitations.extend(c.notes)
+        for k in failed:
+            limitations.append(
+                f"check failed ({k.name}{f', {k.metric_id}' if k.metric_id else ''}): {k.detail}"
+            )
+        for k in warned:
+            limitations.append(f"{k.name}: {k.detail}")
         u = p.understanding
         assumptions = list(u.assumptions if u else []) + result.assumptions
-        status = "partial" if any(q.truncated for q in result.queries) else "answered"
-        conf = self._confidence(p, route, certified, result, bool(u and u.assumptions))
+        stale = any(k.name == "freshness" and k.status == "fail" for k in checks)
+        unreconciled = any(k.name == "reconciliation" and k.status == "fail" for k in checks)
+        status = (
+            "partial"
+            if any(q.truncated for q in result.queries) or stale or unreconciled
+            else "answered"
+        )
         metric_versions = {}
         for q in doc.nodes.values():
             for mid in getattr(q, "metrics", ()):
                 m = p.model.model.metric(mid)
                 if m:
                     metric_versions[mid] = m.version
+
+        # Evidence, persona style, language, charts, then verify every number (M10-M12).
+        bundle = evidence.build(result, doc, p.model)
+        bundle.checks = list(checks)
+        if len(c.rows) > MAX_TABLE_ROWS:  # "Showing the first 20 of N rows"
+            bundle.add("table", "__shown", MAX_TABLE_ROWS, "count", "literal")
+        question = p.question.original if p.question else ""
+        language = detect_language(question, p.question.script if p.question else "latin")
+        windows = {
+            nid: window_label(r) for nid, r in result.nodes.items() if isinstance(r, TabularResult)
+        }
+        ir_summary = describe_ir(doc, p.model, windows) if p.persona == "analyst" else ""
+        styled = persona_style(
+            c,
+            p.persona,
+            p.model,
+            question=question,
+            metric_ids=list(metric_versions),
+            ir_summary=ir_summary,
+            jargon=dict(self.config.config.personas.jargon.items()),
+        )
+        short, full = localize(styled.short, language), localize(styled.full, language)
+        used = {d for n in doc.nodes.values() for d in getattr(n, "dimensions", ())} | {
+            f.field.id
+            for n in doc.nodes.values()
+            for f in getattr(n, "filters", ())
+            if f.field.kind == "dimension"
+        }
+        known = self.values.known_members(p.ctx.tenant_id, used)
+        short_check = check_claims(short, bundle, known_entities=known)
+        full_check = check_claims(full, bundle, known_entities=known)
+        visualizations = (
+            []
+            if all_null
+            else self._charts(p, doc, result, certified, checks, filters, bundle, known)
+        )
+        p.emit("kpis", {"kpis": c.kpis})
+        p.emit("chart", {"visualizations": [v["shape"] for v in visualizations]})
+        for sentence in split_sentences(short_check.text):
+            p.emit("narrative_delta", {"text": sentence})
+        removed = short_check.removed_sentences + full_check.removed_sentences
+        if removed:
+            limitations.append(
+                f"{len(removed)} sentence(s) removed because a number could not be "
+                "traced to the results"
+            )
+        p.emit("claims_verified", {"claims": len(short_check.claims), "removed": len(removed)})
+        features = self._features(p, route, certified, result, checks, short_check)
+        conf = self._confidence(p, route, certified, result, bool(u and u.assumptions), checks)
+        self._remember(
+            p.request_id,
+            {
+                "evidence": bundle,
+                "claims_short": short_check,
+                "claims_full": full_check,
+                "features": features,
+                "checks": checks,
+                "language": language,
+            },
+        )
         sql = (
             tuple(
                 SQLText(dialect=q.dialect, text=q.sql, params_redacted=q.param_names)
@@ -588,7 +1067,7 @@ class AskService:
             label = p.model.model.metric(lead).label  # type: ignore[union-attr]
             follow += [f"{label} by {a.label.removeprefix('by ')}" for a in actions[1:3]]
         kpis = tuple(KPI(**k) for k in c.kpis)
-        if status == "partial":
+        if any(q.truncated for q in result.queries):
             limitations.append("partial: results were truncated by row or byte limits")
         return AskResponse(
             request_id=p.request_id,
@@ -597,8 +1076,8 @@ class AskService:
             level=(p.route.signals.level if u else None),
             certified=certified,
             confidence=conf,
-            answer=c.short,
-            narrative=Narrative(short=c.short, full=c.full),
+            answer=short_check.text,
+            narrative=Narrative(short=short_check.text[:280], full=full_check.text),
             kpis=kpis,
             data=DataBlock(
                 columns=c.columns,
@@ -606,6 +1085,7 @@ class AskService:
                 row_count=len(c.rows),
                 truncated=len(c.rows) > MAX_DATA_ROWS or status == "partial",
             ),
+            visualizations=tuple(visualizations),
             provenance=self._provenance(
                 p,
                 query_ids=tuple(q.fingerprint for q in result.queries),
@@ -622,7 +1102,7 @@ class AskService:
             sql=sql,
             actions=tuple(actions),
             cost=Cost(
-                queries=len(result.queries),
+                queries=len(result.queries) + result.verification_queries,
                 rows_scanned_estimate=result.rows_scanned_estimate,
                 model_tier_used=0,
                 tokens_local=0,
@@ -630,16 +1110,93 @@ class AskService:
             ),
         )
 
-    def _confidence(
-        self, p: Plan, route: str, certified: bool, result: ExecutionResult, used_defaults: bool
-    ) -> Confidence:
-        """Uncalibrated heuristic until isotonic calibration exists (IF-SYS-111, M13).
+    def _charts(
+        self,
+        p: Plan,
+        doc: IRDocument,
+        result: ExecutionResult,
+        certified: bool,
+        checks: list[CheckResult],
+        filters: Any,
+        bundle: Any,
+        known: set[str],
+    ) -> list[dict[str, Any]]:
+        root = result.nodes[doc.root]
+        q = doc.nodes[doc.root]
+        first = doc.nodes[q.base] if q.node == "Compare" else q
+        tspec = getattr(first, "time", None)
+        rng = tspec.range if tspec is not None else None
+        partial = bool(rng is not None and getattr(rng, "offset", None) == 0)
+        fresh = next((k.status for k in checks if k.name == "freshness"), "unknown")
+        ctx = ChartContext(
+            model=p.model,
+            locale=p.ctx.locale,
+            certified=certified,
+            freshness=fresh,
+            filters_text=describe_filters(filters, p.model),
+            highlight={str(v.value) for f in filters if f.op in ("eq", "in") for v in f.values},
+            title_window=window_label(root.base if isinstance(root, CompareResult) else root),
+            partial_last_period=partial,
+        )
+        out = []
+        for vis in build_charts(root, ctx):
+            alt = alt_text(vis, root, p.model, p.ctx.locale)
+            checked = check_claims(alt, bundle, known_entities=known)
+            vis["alt_text"] = checked.text  # CHF-07: alt text uses verified numbers only
+            out.append(vis)
+        return out
 
-        Without calibration the band is capped at ``medium`` (XI.3: show the answer with
-        "how this was calculated" expanded), never ``high``.
+    def _features(
+        self,
+        p: Plan,
+        route: str,
+        certified: bool,
+        result: ExecutionResult,
+        checks: list[CheckResult],
+        claims: Any,
+    ) -> dict[str, Any]:
+        """IF-SYS-111-V01: the confidence feature vector, kept with the evidence."""
+        u = p.understanding
+        return {
+            "route": route,
+            "metric_confidence": u.metric_confidence if u else 0.0,
+            "value_quality": u.value_quality if u else 1.0,
+            "vql_score": p.vql.score if p.vql else 0.0,
+            "defaults_used": bool(u and u.assumptions),
+            "certified": certified,
+            "truncated": any(q.truncated for q in result.queries),
+            "unreviewed_join": any("unreviewed join" in w for w in result.warnings),
+            "checks_failed": sum(1 for k in checks if k.status == "fail"),
+            "checks_warned": sum(1 for k in checks if k.status == "warn"),
+            "claims_removed": len(claims.removed_sentences),
+            "level": p.route.signals.level,
+            "persona": p.persona,
+        }
+
+    def _remember(self, request_id: str, item: dict[str, Any]) -> None:
+        self._evidence[request_id] = item
+        while len(self._evidence) > 256:
+            self._evidence.popitem(last=False)
+
+    def evidence_for(self, request_id: str) -> dict[str, Any] | None:
+        return self._evidence.get(request_id)
+
+    def _confidence(
+        self,
+        p: Plan,
+        route: str,
+        certified: bool,
+        result: ExecutionResult,
+        used_defaults: bool,
+        checks: list[CheckResult] | None = None,
+    ) -> Confidence:
+        """Heuristic score, then isotonic calibration when one is fitted (IF-SYS-111, XI.3).
+
+        Uncalibrated, the band is capped at ``medium``. Calibrated, the band follows the
+        measured precision: high >= 0.97, medium 0.85-0.97, low < 0.85.
         """
         u = p.understanding
-        reasons = ["uncalibrated: confidence calibration arrives with the evaluation harness"]
+        reasons = []
         score = 0.9 if route == "verified_query" else 0.85
         if route == "verified_query" and p.vql:
             score *= p.vql.score
@@ -661,9 +1218,20 @@ class AskService:
         if any("unreviewed join" in w for w in result.warnings):
             score *= 0.9
             reasons.append("uses an unreviewed join")
+        for k in checks or ():
+            if k.status == "fail":
+                score *= 0.5 if k.name == "reconciliation" else 0.7
+                reasons.append(f"{k.name} check failed")
         score = round(min(score, 0.96), 3)
-        band = "medium" if score >= 0.6 else "low"
-        return Confidence(score=score, band=band, reasons=tuple(reasons), calibrated=False)
+        calibrated = self.calibration.apply(route, score) if self.calibration else None
+        if calibrated is None:
+            reasons.insert(0, "uncalibrated: no confidence calibration has been fitted yet")
+            band = "medium" if score >= 0.6 else "low"
+            return Confidence(score=score, band=band, reasons=tuple(reasons), calibrated=False)
+        prob = round(calibrated, 3)
+        band = "high" if prob >= 0.97 else "medium" if prob >= 0.85 else "low"
+        reasons.insert(0, f"calibrated ({self.calibration.version}) from raw score {score}")  # type: ignore[union-attr]
+        return Confidence(score=prob, band=band, reasons=tuple(reasons), calibrated=True)
 
     def _definition(self, p: Plan, metric_id: str) -> AskResponse:
         m = p.model.model.metric(metric_id)

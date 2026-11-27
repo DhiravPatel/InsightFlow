@@ -1,0 +1,121 @@
+# Logistics and delivery fixture (XVI.LOG "Fixture specification"; FX-01..04), declarative engine.
+# route_runs (one row per route per day run, with its cost) is not in the XVI reference table
+# list: cost per shipment needs route cost. delivery_attempts holds the final attempt of each
+# shipment (attempt_no = number of attempts). The first-attempt spike (one rider's deliveries all
+# succeed at the first attempt in the week of 2026-08-10) is written into the attempt_no
+# expression: the engine's `spike` anomaly only adds child rows.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 3000, small: 300000, medium: 3000000}   # shipments
+  seasonality:
+    weekday: {6: 0.55}
+    month_end: 1.1
+    growth: 0.18
+    festivals: {2025-10-17: 1.9, 2025-10-18: 1.8, 2025-11-11: 1.5, 2026-08-15: 1.3}
+  tables:
+    hubs:
+      key: hub_id
+      columns: [hub_id, name, city]
+      rows:
+        - [1, Andheri, Mumbai]
+        - [2, Bhiwandi, Mumbai]
+        - [3, Whitefield, Bengaluru]
+        - [4, Okhla, Delhi]
+        - [5, Hinjewadi, Pune]
+        - [6, Guindy, Chennai]
+    pincodes:
+      key: pincode_id
+      # delivery_pin: the PIN code of a delivery zone (thousands of households), not a person's
+      # address; the catalog's address-name heuristic would otherwise mark it PII (column name).
+      columns: [pincode_id, delivery_pin, area]
+      rows:
+        - [1, "400053", Andheri West]
+        - [2, "400069", Andheri East]
+        - [3, "400076", Powai]
+        - [4, "421302", Bhiwandi]
+        - [5, "400601", Thane West]
+        - [6, "560066", Whitefield]
+        - [7, "560037", Marathahalli]
+        - [8, "560103", Bellandur]
+        - [9, "110020", Okhla]
+        - [10, "110019", Kalkaji]
+        - [11, "110048", Greater Kailash]
+        - [12, "411057", Hinjewadi]
+        - [13, "411045", Baner]
+        - [14, "600032", Guindy]
+        - [15, "600017", T Nagar]
+        - [16, "600040", Anna Nagar]
+    riders:
+      key: rider_id
+      count: 30
+      columns:
+        name: {format: "Rider {i:02d}"}
+        hub_id: {expr: "CAST((rider_id - 1) % 6 + 1 AS INT)"}
+        joined_on: {const: 2024-06-01}
+    vehicles:
+      key: vehicle_id
+      count: 24
+      columns:
+        hub_id: {expr: "CAST((vehicle_id - 1) % 6 + 1 AS INT)"}
+        vehicle_type: {choice: {bike: 0.7, three_wheeler: 0.2, van: 0.1}}
+        registration: {format: "MH-{i:02d}"}
+    routes:
+      key: route_id
+      count: 18
+      columns:
+        hub_id: {expr: "CAST((route_id - 1) % 6 + 1 AS INT)"}
+        route_name: {format: "Route {i}"}
+    route_runs:
+      key: run_id
+      daily: {for_each: routes, probability: 0.17}
+      columns:
+        route_id: {parent: route_id}
+        run_date: {event: true}
+        run_cost: {money: [900, 2600]}
+    fuel_logs:
+      key: fuel_log_id
+      daily: {for_each: vehicles, probability: 0.16}
+      columns:
+        vehicle_id: {parent: vehicle_id}
+        fuel_date: {event: true}
+        litres: {float: [3, 28], round: 1}
+        amount: {money: [300, 2600]}
+    shipments:
+      key: shipment_id
+      driver: true
+      hours: [7, 21]
+      columns:
+        awb: {format: "AWB{i}"}
+        hub_id: {ref: hubs, skew: 0.3}
+        pincode_id: {ref: pincodes}
+        rider_id: {ref: riders}
+        created_at: {event: true}
+        service_type: {choice: {standard: 0.66, express: 0.34}}
+        promised_at: {after: created_at, hours: [48, 110]}
+        picked_at: {after: created_at, hours: [1, 14]}
+        status: {choice: {delivered: 0.83, rto: 0.07, damaged: 0.02, in_transit: 0.05, out_for_delivery: 0.03}}
+        delivered_at: {after: picked_at, hours: [8, 72], null_unless: {status: [delivered]}}
+        cod_amount: {money: [250, 3200], null: 0.52}
+        remitted_at: {after: delivered_at, hours: [3, 80], null: 0.03, null_unless: {status: [delivered]}}
+        is_test: {flag: 0.003}
+    delivery_attempts:
+      key: attempt_id
+      parent: shipments
+      parent_time: created_at
+      per_parent: [1]
+      columns:
+        shipment_id: {parent: shipment_id}
+        rider_id: {parent: rider_id}
+        created_at: {parent: created_at}
+        attempted_at: {parent: delivered_at}
+        base_attempts: {choice: {1: 0.76, 2: 0.17, 3: 0.07}}
+        attempt_no: {expr: "CASE WHEN rider_id = 4 AND created_at >= '2026-08-10' AND created_at < '2026-08-17' THEN 1 ELSE base_attempts END"}
+        outcome: {parent: status}
+  quality:
+    - {table: shipments, loaded_at: loaded_at, from: created_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # One drop of 18-30% in shipments concentrated in one hub for one week (FX-02).
+    - {name: shipments_drop, kind: drop, table: shipments, column: hub_id, member: 3,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: hub, member: Whitefield}}

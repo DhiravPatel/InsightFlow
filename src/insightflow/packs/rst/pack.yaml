@@ -1,0 +1,70 @@
+pack:
+  id: rst
+  version: 0.1.0
+  title: Restaurant and QSR
+  spec: XVI.RST
+  description: Dine-in, takeaway, delivery and aggregator orders for single outlets and chains.
+  reference_tables: [bills, bill_items, items, categories, outlets, kots, customers, aggregator_orders,
+                     payments, staff, inventory_consumption]
+  default_time_column: bills.settled_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  # The 19 metric templates of XVI.RST.
+  template_metrics: [net_sales, gross_sales, orders, aov, covers, qty_sold, item_sales, discount_amount,
+                     discount_pct, cancelled_orders, cancellation_rate, kot_void_count, aggregator_share,
+                     aggregator_commission, tax_collected, food_cost_pct, new_customers, repeat_rate,
+                     table_turnover]
+  # Modelled only to express ratio templates through the semantic layer.
+  helper_metrics: [all_orders, aggregator_net_sales, food_item_sales, food_consumption, active_customers,
+                   repeat_customers, dine_in_orders, table_days]
+  # Every template is modelled (ADR-039): repeat_rate and table_turnover use per-entity
+  # aggregation.
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [orders, cancelled_orders]
+    team_lead: [net_sales, aov, qty_sold, cancelled_orders]
+    manager: [net_sales, discount_pct, aggregator_share, food_cost_pct]
+    vp: [net_sales, aov, aggregator_share, food_cost_pct, repeat_rate]
+    founder: [net_sales, orders, aov, food_cost_pct, aggregator_commission]
+    finance: [net_sales, tax_collected, aggregator_commission, discount_amount]
+  # Eval principals per persona (memberships live in policy.yaml).
+  principals:
+    frontline: {user: fl.koramangala, roles: [staff], outlets: [1]}
+    team_lead: {user: tl.powai, roles: [store_manager], outlets: [4]}
+    manager: {user: mgr.south, roles: [area_manager], outlets: [1, 2]}
+    vp: {user: vp.ops, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {staff: frontline, store_manager: team_lead, area_manager: manager, vp: vp,
+             founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  # {value:dim#k}: k-th most frequent value visible to the principal ({outlets} = visible ids).
+  value_frequency:
+    outlet: >-
+      SELECT o.outlet_name AS v, COUNT(*) AS n FROM bills b JOIN outlets o ON o.outlet_id = b.outlet_id
+      WHERE b.outlet_id IN ({outlets}) GROUP BY o.outlet_name ORDER BY n DESC, v
+    city: >-
+      SELECT o.city AS v, COUNT(*) AS n FROM bills b JOIN outlets o ON o.outlet_id = b.outlet_id
+      WHERE b.outlet_id IN ({outlets}) GROUP BY o.city ORDER BY n DESC, v
+    channel: >-
+      SELECT b.order_source AS v, COUNT(*) AS n FROM bills b WHERE b.outlet_id IN ({outlets})
+      AND b.order_source IS NOT NULL GROUP BY b.order_source ORDER BY n DESC, v
+    daypart: >-
+      SELECT b.daypart AS v, COUNT(*) AS n FROM bills b WHERE b.outlet_id IN ({outlets})
+      GROUP BY b.daypart ORDER BY n DESC, v
+    item: >-
+      SELECT i.item_name AS v, COUNT(*) AS n FROM bill_items l JOIN bills b ON b.bill_id = l.bill_id
+      JOIN items i ON i.item_id = l.item_id WHERE b.outlet_id IN ({outlets}) GROUP BY i.item_name
+      ORDER BY n DESC, v
+    category: >-
+      SELECT c.category_name AS v, COUNT(*) AS n FROM bill_items l JOIN bills b ON b.bill_id = l.bill_id
+      JOIN items i ON i.item_id = l.item_id JOIN categories c ON c.category_id = i.category_id
+      WHERE b.outlet_id IN ({outlets}) GROUP BY c.category_name ORDER BY n DESC, v
+    payment_mode: >-
+      SELECT p.mode AS v, COUNT(*) AS n FROM payments p JOIN bills b ON b.bill_id = p.bill_id
+      WHERE b.outlet_id IN ({outlets}) GROUP BY p.mode ORDER BY n DESC, v
+    captain: >-
+      SELECT s.staff_name AS v, COUNT(*) AS n FROM bills b JOIN staff s ON s.staff_id = b.captain_id
+      WHERE b.outlet_id IN ({outlets}) GROUP BY s.staff_name ORDER BY n DESC, v
+  all_keys: [1, 2, 3, 4, 5]

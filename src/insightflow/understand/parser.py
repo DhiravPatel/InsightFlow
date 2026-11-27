@@ -65,6 +65,10 @@ _CUES: dict[str, re.Pattern[str]] = {
     "bottom": re.compile(r"\b(bottom|lowest|worst|least|minimum)\b"),
     "breakdown": re.compile(r"\b(by|per|wise|across|each|every|split by|breakdown)\b"),
 }
+_CHANGE = re.compile(
+    r"\b(drop\w*|fell|fall\w*|rise|rose|risen|increase\w*|decrease\w*|declin\w*|grew|grow\w*"
+    r"|change\w*|go(ne)? (up|down)|went (up|down)|kam|zyada|badh\w*|ghat\w*)\b"
+)
 _GT = re.compile(r"\b(more than|greater than|above|over|at least|exceeding)\b")
 _LT = re.compile(r"\b(less than|below|under|at most|fewer than)\b")
 _GRAIN_WORDS = {
@@ -116,6 +120,11 @@ class Understanding:
     definition_of: str | None = None
     notes: list[str] = field(default_factory=list)
     unknown_terms: list[str] = field(default_factory=list)
+    #: Time ranges named in the question (kept for L6-L8 plans, which build their own IR).
+    times: list[Any] = field(default_factory=list)
+    #: Metric phrases with a modifier the model has no metric for ("sales per sq ft",
+    #: "like-for-like sales"); never answered as the unmodified metric.
+    unmodelled: list[str] = field(default_factory=list)
 
 
 def _ngrams(tokens: list[str], max_n: int = 4) -> list[tuple[int, int, str]]:
@@ -127,7 +136,26 @@ def _ngrams(tokens: list[str], max_n: int = 4) -> list[tuple[int, int, str]]:
 
 
 def _singular(term: str) -> str:
+    if term.endswith("ies") and len(term) > 4:
+        return term[:-3] + "y"  # cities -> city, categories -> category
     return term[:-1] if term.endswith("s") and not term.endswith("ss") else term
+
+
+#: "<metric> per <unit>" is a normal breakdown or rate request when the unit is a dimension;
+#: these time units keep their existing reading ("orders per day" is not reinterpreted).
+_TIME_UNITS = frozenset(
+    {"hour", "day", "week", "month", "quarter", "year", "din", "hafte", "hafta", "mahina", "mahine"}
+)
+
+
+_PHRASE_END = frozenset(
+    {"last", "this", "for", "in", "by", "today", "yesterday", "and", "vs", "so", "trend", "wise"}
+    | {"drop", "rise", "fall", "increase", "decline", "change", "go", "grow", "growth", "dropped"}
+    | {"kam", "zyada", "why", "kyun", "ka", "ki", "ke", "mein", "kitna", "kitne", "hua"}
+)
+
+#: Hinglish negators follow the value: "DIN ko chhodke" (ACC-M24).
+_POSTFIX_NEGATIONS = frozenset({"chhodke", "chhodkar", "chhod", "siwa", "siwaay", "alawa", "bina"})
 
 
 class Tier0Parser:
@@ -135,6 +163,11 @@ class Tier0Parser:
         self.model = model
         self.vocab = dict(model.vocabulary)
         self.ambiguous = dict(model.clarification_rules)
+        # "first-time buyers" and "first time buyers" are one term.
+        for k, v in list(self.vocab.items()):
+            self.vocab.setdefault(k.replace("-", " "), v)
+        for k, opts in list(self.ambiguous.items()):
+            self.ambiguous.setdefault(k.replace("-", " "), opts)
 
     def _label(self, any_id: str) -> str:
         m = self.model.model.metric(any_id)
@@ -152,7 +185,12 @@ class Tier0Parser:
             if set(range(a, b)) & used:
                 continue
             term = normalize_term(text)
-            for cand in (term, _singular(term)):
+            for cand in (
+                term,
+                _singular(term),
+                term.replace("-", " "),
+                _singular(term).replace("-", " "),
+            ):
                 if cand in self.vocab:
                     hits[a] = ("one", [self.vocab[cand]])
                 elif cand in self.ambiguous:
@@ -163,6 +201,42 @@ class Tier0Parser:
                 self._ends[a] = b
                 break
         return hits, used
+
+    def _unmodelled(
+        self, tokens: list[str], hits: dict[int, tuple[str, list[str]]], time_tokens: set[int]
+    ) -> list[str]:
+        """Metric mentions modified into a different measure: "<metric> per <non-dimension>"
+        or a hyphenated compound right before the metric ("like-for-like sales")."""
+        dim_starts = {
+            p for p, (_k, ids) in hits.items() if any(self.model.model.dimension(i) for i in ids)
+        }
+        covered = {i for p in hits for i in range(p, self._ends.get(p, p + 1))} | time_tokens
+        out: list[str] = []
+        for a, (_kind, ids) in sorted(hits.items()):
+            if not any(self.model.model.metric(i) for i in ids):
+                continue
+            b = self._ends.get(a, a + 1)
+            phrase = " ".join(tokens[a:b])
+            if b < len(tokens) and tokens[b] == "per":
+                unit = tokens[b + 1] if b + 1 < len(tokens) else ""
+                if (
+                    unit.isalpha()
+                    and b + 1 not in dim_starts
+                    and b + 1 not in time_tokens
+                    and _singular(unit) not in _TIME_UNITS
+                ):
+                    tail: list[str] = []
+                    for i in range(b + 1, min(b + 4, len(tokens))):
+                        if i in covered or not tokens[i].isalpha() or tokens[i] in _PHRASE_END:
+                            break
+                        tail.append(tokens[i])
+                    out.append(" ".join([phrase, "per", *tail]))
+                    continue
+            if a > 0 and (a - 1) not in covered:
+                prev = tokens[a - 1]
+                if "-" in prev.strip("-") and not any(ch.isdigit() for ch in prev):
+                    out.append(f"{prev} {phrase}")
+        return out
 
     def parse(
         self,
@@ -202,6 +276,64 @@ class Tier0Parser:
 
         tokens = text.split()
         hits, _used = self._terms(tokens)
+        # A multi-word member name that exactly matches a value wins over a metric or
+        # dimension word inside it ("Revenue from operations" is a GL account, "Andheri Hub"
+        # a hub): the word is part of the name, not a separate term.
+        member_spans: set[int] = set()
+        vdims = [
+            d.id for d in self.model.model.dimensions if d.indexable and d.id in allowed_dimensions
+        ]
+        if values is not None and vdims:
+            for sm in values.scan(tenant_id, tokens, vdims, allowed_keys=allowed_keys):
+                best = sm.lookup.best
+                if (
+                    best is None
+                    or sm.lookup.status == "ambiguous"
+                    or best.method not in ("exact", "normalized", "alias")
+                ):
+                    continue
+                span = set(range(sm.start_token, sm.end_token))
+                member_spans |= span
+                if len(span) < 2:
+                    continue
+                for hp in list(hits):
+                    term = set(range(hp, self._ends.get(hp, hp + 1)))
+                    if term <= span:
+                        del hits[hp]
+        # A cue word inside a metric or dimension name or a member value ("forecast
+        # pipeline", "downtime reason for", employment type "contract") is not a cue.
+        in_metric = {
+            i
+            for p, (k, ids) in hits.items()
+            if k == "one" and any(self.model.model.metric(m) for m in ids)
+            for i in range(p, self._ends.get(p, p + 1))
+        }
+        in_terms = (
+            in_metric
+            | member_spans
+            | {
+                i
+                for p, (k, ids) in hits.items()
+                if k == "one" and any(self.model.model.dimension(d) for d in ids)
+                for i in range(p, self._ends.get(p, p + 1))
+            }
+        )
+        if in_terms:
+            rest = " ".join(t for i, t in enumerate(tokens) if i not in in_terms)
+            for name in ("growth", "trend", "compare", "projection", "on_track", "doc", "why"):
+                if name in cues and not _CUES[name].search(rest):
+                    cues.discard(name)
+            u.cues = cues
+
+        def outside_metric(rx: re.Pattern[str]) -> re.Match[str] | None:
+            """First match of ``rx`` that is not part of a metric's name ("over 90 days")."""
+            for mt in rx.finditer(text):
+                if len(text[: mt.start()].split()) not in in_metric:
+                    return mt
+            return None
+
+        number_pos = {id(n): len(text[: n.start].split()) for n in q.numbers}
+        q_numbers = [n for n in q.numbers if number_pos[id(n)] not in in_metric]
         time_tokens: set[int] = set()
         for t in q.times:
             lo = len(text[: t.start].split())
@@ -211,10 +343,17 @@ class Tier0Parser:
         metrics: list[str] = []
         dims_mentioned: list[tuple[int, str]] = []
         ambiguous_metric: list[str] = []
+        metric_ends = {
+            self._ends.get(p, p + 1)
+            for p, (k, ids) in hits.items()
+            if k == "one" and any(self.model.model.metric(i) for i in ids)
+        }
         for pos in sorted(hits):
             kind, ids = hits[pos]
             mids = [i for i in ids if self.model.model.metric(i)]
             dids = [i for i in ids if self.model.model.dimension(i)]
+            if kind == "ambiguous" and pos in metric_ends:
+                continue  # "net sales growth": the word modifies the metric just named
             if kind == "ambiguous" and len(mids) > 1:
                 visible = [m for m in mids if m in allowed_metrics]
                 preferred = [
@@ -243,6 +382,11 @@ class Tier0Parser:
                 else:
                     u.ungranted_terms.append(did)
         metrics = list(dict.fromkeys(metrics))
+        u.unmodelled = self._unmodelled(tokens, hits, time_tokens)
+        if u.unmodelled:  # never answer a nearby metric in place of the one asked about
+            u.unknown_terms.extend(u.unmodelled)
+            u.metrics, u.metric_confidence = [], 0.0
+            return u
         if ambiguous_metric:
             u.clarification = Clarification(
                 "metric",
@@ -259,6 +403,13 @@ class Tier0Parser:
             )
 
         # Level cues that route to engines not built yet still need the metric list.
+        if cues & {"why", "anomaly"} and not metrics and not ambiguous_metric:
+            u.level = "L0"  # a causal question about nothing measurable is unanswerable (LV-05)
+            return u
+        if "why" in cues and not metrics and ambiguous_metric and not _CHANGE.search(text):
+            # "why do customers prefer blue?": no measured change to explain, so no clarification.
+            u.level, u.clarification = "L0", None
+            return u
         if cues & {"why", "anomaly"}:
             u.level = "L6"
         elif cues & {"on_track", "projection"}:
@@ -267,6 +418,12 @@ class Tier0Parser:
             u.level = "L8" if metrics else "L1"
         elif "brief" in cues:
             u.level = "L5"
+        if u.level in ("L6", "L7", "L8") or "brief" in cues:
+            # Plans (agent templates) need the entity dimension and the window (IX.8.5).
+            u.dimensions = list(dict.fromkeys(d for _, d in dims_mentioned))
+            u.times = [t.range for t in q.times]
+            for t in q.times:
+                u.assumptions.extend(t.notes)
         if (
             u.level in ("L6", "L7", "L8")
             or "brief" in cues
@@ -279,7 +436,8 @@ class Tier0Parser:
         breakdown: list[str] = []
         for pos, did in dims_mentioned:
             prev = tokens[pos - 1] if pos > 0 else ""
-            nxt = tokens[pos + 1] if pos + 1 < len(tokens) else ""
+            end = self._ends.get(pos, pos + 1)  # "order channel wise": look past the whole term
+            nxt = tokens[end] if end < len(tokens) else ""
             plural_subject = tokens[pos].endswith("s") and (
                 pos == 0
                 or prev
@@ -294,8 +452,8 @@ class Tier0Parser:
                 or nxt == "wise"
                 or cues & {"top", "bottom"}
                 or plural_subject
-                or _GT.search(text)
-                or _LT.search(text)
+                or outside_metric(_GT)
+                or outside_metric(_LT)
             ):
                 breakdown.append(did)
         breakdown = list(dict.fromkeys(breakdown))[:2]
@@ -303,6 +461,8 @@ class Tier0Parser:
         # Dimension values (P02), with negation -> exclusion (ACC-M24).
         # Value spans may overlap dimension words ("Item 07") unless the word is a breakdown.
         skip = set(time_tokens)
+        if "trend" in cues:  # "trend monthly": the grain word is not a filter value
+            skip |= {i for i, t in enumerate(tokens) if t in _GRAIN_WORDS}
         for pos, (_kind, ids) in hits.items():
             is_metric = any(self.model.model.metric(i) for i in ids)
             is_breakdown = any(i in breakdown for i in ids)
@@ -336,11 +496,23 @@ class Tier0Parser:
                     u.assumptions.append(
                         f"'{sm.text}' matched {self._label(best.dimension)} '{best.value}'"
                     )
-                window = tokens[max(0, sm.start_token - 2) : sm.start_token]
+                # Look back past the value's own dimension words ("excluding order channel
+                # DIN") and forward for Hinglish postfix negators ("DIN ko chhodke").
+                start = sm.start_token
+                own = {
+                    i
+                    for hp, (_k, hids) in hits.items()
+                    if best.dimension in hids
+                    for i in range(hp, self._ends.get(hp, hp + 1))
+                }
+                while start > 0 and ((start - 1) in own or tokens[start - 1] in ("/", "-", "or")):
+                    start -= 1
+                window = tokens[max(0, start - 2) : start]
+                after = tokens[sm.end_token : sm.end_token + 2]
                 negated = any(
                     w in q.negations or w in ("not", "excluding", "except", "without", "bina")
                     for w in window
-                )
+                ) or any(w in _POSTFIX_NEGATIONS for w in after)
                 vals, neg = by_dim.get(best.dimension, ([], negated))
                 vals.append(best.value)
                 by_dim[best.dimension] = (vals, neg or negated)
@@ -431,7 +603,7 @@ class Tier0Parser:
         limit = None
         numbers = [
             n
-            for n in q.numbers
+            for n in q_numbers
             if n.value == n.value.to_integral_value()
             and 0 < n.value <= 1000
             and not n.scaled
@@ -455,11 +627,11 @@ class Tier0Parser:
                 limit = 5 if plural else 1
                 u.assumptions.append(f"showing the {'top' if desc else 'bottom'} {limit}")
         metric_filters: list[Filter] = []
-        thr = [n for n in q.numbers if n.scaled or n.currency or n.value > 1000] or (
-            [n for n in q.numbers if numbers and n is not numbers[0]] if limit else list(q.numbers)
+        thr = [n for n in q_numbers if n.scaled or n.currency or n.value > 1000] or (
+            [n for n in q_numbers if numbers and n is not numbers[0]] if limit else list(q_numbers)
         )
         for rx, op in ((_GT, "gt"), (_LT, "lt")):
-            m = rx.search(text)
+            m = outside_metric(rx)
             if m and thr and breakdown:
                 value = next((n.value for n in thr if n.start > m.start()), None)
                 if value is not None:

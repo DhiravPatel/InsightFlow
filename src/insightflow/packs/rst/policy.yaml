@@ -1,0 +1,26 @@
+# Eval policy for the restaurant pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [staff, store_manager, area_manager], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       exclude_dimensions: [customer_name]}
+    - {roles: [vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       exclude_dimensions: [customer_name], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, region, store]
+    scoping_roles: [manager]
+    bindings: [{unit_type: store, dimension: outlet}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: south, parent: company, type: region, name: South}
+      - {id: west, parent: company, type: region, name: West}
+      - {id: store_1, parent: south, type: store, name: Koramangala, keys: {outlet: [1]}}
+      - {id: store_2, parent: south, type: store, name: Indiranagar, keys: {outlet: [2]}}
+      - {id: store_3, parent: west, type: store, name: Bandra, keys: {outlet: [3]}}
+      - {id: store_4, parent: west, type: store, name: Powai, keys: {outlet: [4]}}
+      - {id: store_5, parent: west, type: store, name: Baner, keys: {outlet: [5]}}
+    memberships:
+      - {user: fl.koramangala, unit: store_1, role: member}
+      - {user: tl.powai, unit: store_4, role: member}
+      - {user: mgr.south, unit: south, role: manager}

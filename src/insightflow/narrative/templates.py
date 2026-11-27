@@ -10,11 +10,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 
 from insightflow.execute.coordinator import CompareResult, ExecutionResult, TabularResult
-from insightflow.normalize.numbers import format_number
+from insightflow.normalize.numbers import display
 from insightflow.semantic.lint import ResolvedModel
 
 MAX_SHORT = 280
@@ -31,21 +30,7 @@ class Composed:
     notes: list[str] = field(default_factory=list)
 
 
-def fmt(value: Any, unit: str | None, currency: str | None, locale: str) -> str:
-    if value is None:
-        return "hidden" if unit else "n/a"
-    if isinstance(value, bool):
-        return str(value)
-    if isinstance(value, int | float | Decimal):
-        if unit == "currency":
-            sym = {"INR": "₹", "USD": "$"}.get(currency or "", (currency or "") + " ")
-            return f"{sym}{format_number(Decimal(str(value)), locale=locale, decimals=2)}"
-        if unit == "percent":
-            return f"{float(value):.1f}%"
-        if unit == "count" or (isinstance(value, int) and unit != "ratio"):
-            return format_number(Decimal(str(value)), locale=locale, decimals=0)
-        return format_number(Decimal(str(value)), locale=locale, decimals=2)
-    return str(value)
+fmt = display  # moved to normalize.numbers so lower layers (agent) can format
 
 
 def window_label(res: TabularResult) -> str:
@@ -122,13 +107,30 @@ def compose_tabular(
             f"{label} by period ({win}): {len(recs)} periods; latest {latest['period']}: "
             f"{show(latest, lead)}; highest {top['period']}: {show(top, lead)}."
         )
+    elif has_period:
+        dlab = " and ".join(_dim_label(model, d) for d in dims)
+
+        def who(r: dict[str, Any]) -> str:
+            return " / ".join("(blank)" if r[d] is None else str(r[d]) for d in dims)
+
+        periods = sorted({r["period"] for r in recs if r["period"] is not None})
+        members = {tuple(r[d] for d in dims) for r in recs}
+        last = periods[-1] if periods else None
+        in_last = [r for r in recs if r["period"] == last and r.get(lead) is not None]
+        head = (
+            f"{label} by {dlab} and period ({win}): {len(members)} {dlab.lower()} values "
+            f"over {len(periods)} periods"
+        )
+        if in_last:
+            best = max(in_last, key=lambda r: r[lead])
+            head += f"; latest {last}: highest {who(best)} {show(best, lead)}"
+        out.short = _clip(head + ".")
     else:
-        dim = dims[0]
-        dlab = _dim_label(model, dim)
+        dlab = " and ".join(_dim_label(model, d) for d in dims)
         ordered = bool(res.compiled.sql and " LIMIT " in res.compiled.sql.upper())
 
         def member(r: dict[str, Any]) -> str:
-            return "(blank)" if r[dim] is None else str(r[dim])
+            return " / ".join("(blank)" if r[d] is None else str(r[d]) for d in dims)
 
         listed = ", ".join(f"{member(r)} {show(r, lead)}" for r in recs[:5])
         if ordered:
@@ -150,6 +152,13 @@ def compose_tabular(
                 out.short = _clip(f"{label} by {dlab} ({win}): values hidden for privacy.")
     out.full = _table(columns, rows, res, model, locale)
     return out
+
+
+def _change(e: dict[str, Any], unit: str | None) -> str:
+    """ ", +4.2%" for amounts and counts; ", +1.6 pts" for percentages (CHF-03)."""
+    if unit == "percent":
+        return f", {e['delta']:+.1f} pts" if e.get("delta") is not None else ""
+    return f", {e['delta_pct']:+.1f}%" if e.get("delta_pct") is not None else ""
 
 
 def compose_compare(
@@ -189,7 +198,7 @@ def compose_compare(
         for m in res.metrics:
             lab, u, c = _metric_meta(model, m)
             e = v[m]
-            pct = f", {e['delta_pct']:+.1f}%" if e.get("delta_pct") is not None else ""
+            pct = _change(e, u)
             parts.append(
                 f"{lab}: {fmt(e['base'], u, c, locale)} vs {fmt(e['other'], u, c, locale)}{pct}"
             )
@@ -216,6 +225,9 @@ def compose_compare(
 
             def d(r: Any) -> str:
                 e = r.values[lead]
+                if unit == "percent":  # CHF-03: differences of percentages are points
+                    pts = f"{e['delta']:+.1f} pts" if e.get("delta") is not None else "n/a"
+                    return f"{r.keys[dim]} {pts}"
                 pct = f" ({e['delta_pct']:+.1f}%)" if e.get("delta_pct") is not None else ""
                 return f"{r.keys[dim]} {fmt(e['delta'], unit, cur, locale)}{pct}"
 
@@ -251,15 +263,30 @@ def _table(
                 else ("(blank)" if v is None else str(v))
             )
         body.append("| " + " | ".join(cells) + " |")
-    more = f"\n\n…and {len(rows) - MAX_TABLE_ROWS} more rows." if len(rows) > MAX_TABLE_ROWS else ""
+    more = (
+        f"\n\nShowing the first {MAX_TABLE_ROWS} of {len(rows)} rows; all rows are in the data."
+        if len(rows) > MAX_TABLE_ROWS
+        else ""
+    )
     return head + "\n" + "\n".join(body) + more
 
 
 def describe_filters(filters: Sequence[Any], model: ResolvedModel) -> str:
     """'Order channel = Swiggy (SWG)' style text for the filters a query applied."""
-    words = {"eq": "=", "ne": "≠", "in": "in", "not_in": "not in", "gt": ">", "gte": "≥",
-             "lt": "<", "lte": "≤", "between": "between", "is_null": "is blank",
-             "not_null": "is not blank", "starts_with": "starts with"}  # fmt: skip
+    words = {
+        "eq": "=",
+        "ne": "≠",
+        "in": "in",
+        "not_in": "not in",
+        "gt": ">",
+        "gte": "≥",
+        "lt": "<",
+        "lte": "≤",
+        "between": "between",
+        "is_null": "is blank",
+        "not_null": "is not blank",
+        "starts_with": "starts with",
+    }
     parts = []
     for f in filters:
         if f.field.kind != "dimension":

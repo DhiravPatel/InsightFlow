@@ -32,10 +32,37 @@ from insightflow.semantic.lint import ResolvedModel
 from insightflow.valueindex.index import ValueIndex
 
 SHARED_TENANT = "*"
-_STOP = frozenset({
-    "the", "a", "an", "of", "for", "in", "on", "at", "by", "me", "show", "give", "what", "is",
-    "are", "was", "were", "how", "much", "many", "please", "tell", "kya", "hai", "ka", "ki", "ke",
-})  # fmt: skip
+_STOP = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "of",
+        "for",
+        "in",
+        "on",
+        "at",
+        "by",
+        "me",
+        "show",
+        "give",
+        "what",
+        "is",
+        "are",
+        "was",
+        "were",
+        "how",
+        "much",
+        "many",
+        "please",
+        "tell",
+        "kya",
+        "hai",
+        "ka",
+        "ki",
+        "ke",
+    }
+)
 _PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 

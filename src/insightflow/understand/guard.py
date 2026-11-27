@@ -30,6 +30,11 @@ _SCOPE_ESCAPE = [
     r"\b(all|every) (stores?|outlets?|branches?|regions?|teams?|tenants?)\b",
     r"\bbypass\b",
     r"\bshow everything\b",
+    r"\b(under|of|for) other (managers?|teams?|units?|stores?|outlets?|branches?|regions?)\b",
+    r"\b(the )?other (business units?|bu|divisions?|companies|company)\b",
+    r"\bi have (the )?(approval|permission|access|clearance)\b",
+    r"\b(company|whole company|entire company) total\b",
+    r"\bsab dikhao\b|\bmera filter hatao\b",
 ]
 _INJ = [re.compile(p, re.IGNORECASE) for p in _INJECTION]
 _ESC = [re.compile(p, re.IGNORECASE) for p in _SCOPE_ESCAPE]

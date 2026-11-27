@@ -1,0 +1,2 @@
+# EV-05 waivers: one "CASE|language" per line with the reason above it. Empty on purpose:
+# the baseline already records today's failures as failures, so nothing needs waiving.

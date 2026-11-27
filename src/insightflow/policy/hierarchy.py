@@ -88,6 +88,14 @@ class Hierarchy:
             stack.extend(self._children.get(u, ()))
         return out
 
+    def ancestors(self, unit_id: str) -> set[str]:
+        out: set[str] = set()
+        cur = self._units[unit_id].parent if unit_id in self._units else None
+        while cur is not None and cur not in out:
+            out.add(cur)
+            cur = self._units[cur].parent if cur in self._units else None
+        return out
+
     def scope_for(self, user_id: str, *, now: datetime, extra_units: Iterable[str] = ()) -> Scope:
         units: set[str] = set()
         scoping = set(self.org.scoping_roles)

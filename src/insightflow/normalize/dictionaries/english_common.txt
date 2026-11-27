@@ -1,0 +1,36 @@
+# Common English words that must never be spelling-corrected towards model vocabulary
+# (IF-SYS-101-V05). Found missing by the golden corpus: "change" was corrected to "channel"
+# and "cross" to "gross", silently changing the question. One word per line or per space.
+able accept accepted account across act action actual actually add added additional
+address affect affected again ago agree ahead allow almost alone along already alright
+although always among analyse analysis analyze another answer any anyone anything appear
+apply area areas around ask asked available away back bad basis because become becomes
+began begin behind being believe belong better beyond big biggest bit both break breakdown
+bring broken brought build built busy but buy call called cannot care case cases cause
+certain chance change changed changes changing check checked choose clear clearly close
+closed closing common complete completely consider contribute contributed contribution
+contributions cost costs cover create cross crossed cut decline declined declining decrease
+decreased deep despite detail details determine develop difference differences different
+direct directly divide down drive driven dropped dropping due earlier early easy either
+else end ended ending enough entire especially even ever everything exact exactly example
+exceed exceeded exceeding exceeds except expect explain explained extra fall fallen falling
+fell few figure figures final finally fine follow following found free full fully further
+gain gained gap general given gives giving good great greater greatest group grow grew
+growing grown half hand happening hard help high higher hold home hour hours however huge
+idea include included including increased increasing individual instead interest issue
+issues item items keep kept key kind know known large larger largest late later latest
+lead led left less level likely line little long longer lose losing loss lost lot low
+lower main mainly major manage many mark matter maybe measure middle mind minus missed
+missing month moved movement moving name near nearly never new nothing notice now odd
+often old once open opened opposite order ordered other others otherwise our out outside
+own part particular parts past pattern peak people period periods perhaps picture place
+plus point points possible post probably problem problems provide pull pushed put quick
+quite range rank ranked ranking rate rates rather reached reaching ready real recent
+recently record reduce reduced regular related remain remaining rest result results right
+rise rising rose round run running same say second seems sense separate set several shape
+sharp short shown shows side significant similar simple single slow slowly small smaller
+some something sometimes soon sort spend spent split spot stable stand start started
+state stay step stop stopped strong such suddenly sure swing take taken taking term terms
+than thing things think though through throughout time times together too took toward
+towards turn turned type types typical unit units unusual up upon use used usual usually
+various view way ways weak whether whole why wide work worked works worse worth year

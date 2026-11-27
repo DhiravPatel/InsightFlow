@@ -36,7 +36,7 @@ from insightflow.compile.compiler import CompileOptions, compile_metric_query
 from insightflow.context.runtime import CancelToken, Limits, OperationScope
 from insightflow.errors import ExecutionError
 from insightflow.ir.document import IRDocument
-from insightflow.ir.nodes import Compare, MetricQuery
+from insightflow.ir.nodes import Compare, MetricQuery, TableQuery
 from insightflow.obs.logging import get_logger, operation
 from insightflow.policy.engine import PolicyDecision
 from insightflow.semantic.lint import ResolvedModel
@@ -148,6 +148,7 @@ class ExecutionResult:
     warnings: list[str] = field(default_factory=list)
     assumptions: list[str] = field(default_factory=list)
     rows_scanned_estimate: int | None = 0
+    verification_queries: int = 0
 
     @property
     def certified(self) -> bool:
@@ -220,6 +221,7 @@ class Executor:
         opts: CompileOptions,
         *,
         cancel: CancelToken | None = None,
+        on_query: Any = None,
     ) -> ExecutionResult:
         result = ExecutionResult()
         order: list[str] = []
@@ -238,7 +240,15 @@ class Executor:
             for nid in order:
                 node = doc.nodes[nid]
                 if isinstance(node, MetricQuery):
+                    if on_query is not None:
+                        on_query(nid)
                     result.nodes[nid] = self._metric(
+                        nid, node, model, decision, opts, result, cancel
+                    )
+                elif isinstance(node, TableQuery):
+                    if on_query is not None:
+                        on_query(nid)
+                    result.nodes[nid] = self._table(
                         nid, node, model, decision, opts, result, cancel
                     )
                 elif isinstance(node, Compare):
@@ -272,6 +282,45 @@ class Executor:
             replace(opts, row_filters=tuple((f.dimension, f.values) for f in row_filters)),
             node_id=nid,
         )
+        return self._run_compiled(nid, compiled, decision, result, cancel)
+
+    def _table(
+        self,
+        nid: str,
+        q: TableQuery,
+        model: ResolvedModel,
+        decision: PolicyDecision,
+        opts: CompileOptions,
+        result: ExecutionResult,
+        cancel: CancelToken,
+    ) -> TabularResult:
+        """Constrained text-to-SQL (IX.8.2): readable tables, column ACL and row scope from the
+        same policy decision; always uncertified."""
+        from insightflow.compile.table import compile_table_query
+
+        if not decision.tables:
+            raise decision.deny("no table is readable through table queries")
+        scope = (
+            ()
+            if decision.unscoped
+            else tuple((f.dimension, f.values) for f in decision.row_filters)
+        )
+        if not decision.unscoped and not all(f.values for f in decision.row_filters):
+            raise decision.deny("principal has an empty row scope")
+        compiled = compile_table_query(
+            model, q, replace(opts, row_filters=scope), catalog=self.catalog,
+            readable_tables=decision.tables, visible_dimensions=decision.dimensions, node_id=nid,
+        )  # fmt: skip
+        return self._run_compiled(nid, compiled, decision, result, cancel)
+
+    def _run_compiled(
+        self,
+        nid: str,
+        compiled: CompiledQuery,
+        decision: PolicyDecision,
+        result: ExecutionResult,
+        cancel: CancelToken,
+    ) -> TabularResult:
         if len(result.queries) >= self.max_queries:
             raise ExecutionError(
                 f"request exceeds its budget of {self.max_queries} queries",
@@ -327,6 +376,64 @@ class Executor:
             suppressed,
             res.elapsed_ms,
         )
+
+    # -- verification queries (M10) -------------------------------------------------------
+
+    MAX_VERIFICATION_QUERIES = 4
+
+    def verification_query(
+        self,
+        q: MetricQuery,
+        model: ResolvedModel,
+        decision: PolicyDecision,
+        opts: CompileOptions,
+        result: ExecutionResult,
+    ) -> TabularResult:
+        """A policy-scoped query used only to verify an answer (own small budget)."""
+        if result.verification_queries >= self.MAX_VERIFICATION_QUERIES:
+            raise ExecutionError("verification budget exhausted", code="IF-EXEC-ADMISSION-BUDGET")
+        result.verification_queries += 1
+        row_filters = decision.authorize(q, model)
+        compiled = compile_metric_query(
+            model,
+            q,
+            replace(opts, row_filters=tuple((f.dimension, f.values) for f in row_filters)),
+            node_id="verify",
+        )
+        with self.admission.slot(f"{decision.tenant_id}/{decision.user_id}"):
+            res = self.connector.execute(compiled, OperationScope(self.limits, CancelToken()))
+        rows, output, suppressed = self._suppress(res.rows, compiled.output)
+        return TabularResult(
+            "verify",
+            output,
+            rows,
+            res.truncated,
+            res.truncation_reason,
+            compiled,
+            suppressed,
+            res.elapsed_ms,
+        )
+
+    def coverage_count(
+        self,
+        q: MetricQuery,
+        model: ResolvedModel,
+        decision: PolicyDecision,
+        opts: CompileOptions,
+        result: ExecutionResult,
+    ) -> int | None:
+        from insightflow.compile.compiler import compile_coverage
+
+        if result.verification_queries >= self.MAX_VERIFICATION_QUERIES:
+            return None
+        result.verification_queries += 1
+        row_filters = decision.authorize(q, model)
+        compiled = compile_coverage(
+            model, q, replace(opts, row_filters=tuple((f.dimension, f.values) for f in row_filters))
+        )
+        with self.admission.slot(f"{decision.tenant_id}/{decision.user_id}"):
+            res = self.connector.execute(compiled, OperationScope(self.limits, CancelToken()))
+        return int(res.rows[0][0]) if res.rows else None
 
     def _suppress(
         self, rows: tuple[tuple[Any, ...], ...], output: tuple[OutputColumn, ...]

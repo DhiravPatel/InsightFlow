@@ -1,0 +1,88 @@
+pack:
+  id: sup
+  version: 0.1.0
+  title: Customer Support
+  spec: XVI.SUP
+  description: Tickets, conversations, SLAs, CSAT and agent productivity.
+  reference_tables: [tickets, ticket_events, agents, teams, csat_responses, conversations, sla_policies]
+  default_time_column: tickets.created_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [tickets_created, tickets_resolved, backlog, first_response_minutes, resolution_hours,
+                     sla_breach_rate, csat, fcr_rate, reopen_rate, tickets_per_agent, escalations]
+  helper_metrics: [sla_breached_tickets, sla_due_tickets, csat_responses_count, satisfied_responses,
+                   fcr_tickets, reopened_tickets, active_agents]
+  unsupported_metrics:
+    first_response_minutes: >-
+      MEDIAN(first agent reply - created): the SQL gateway refuses MEDIAN and SQLite has no median
+      aggregate; an average would be a different, outlier-sensitive measure under the card's label
+    resolution_hours: >-
+      MEDIAN(resolved_at - created_at): same reason as first_response_minutes (no median aggregate)
+  persona_kpis:
+    frontline: [tickets_resolved, first_response_minutes]
+    team_lead: [backlog, sla_breach_rate, csat, tickets_per_agent]
+    manager: [tickets_created, backlog, sla_breach_rate, csat]
+    vp: [csat, sla_breach_rate, resolution_hours, escalations]
+    founder: [csat, tickets_created, escalations]
+    finance: [tickets_per_agent]
+  # Agents and team leads are scoped to their support team; the head of support and leadership
+  # are company-wide.
+  principals:
+    frontline: {user: agent.kiran, roles: [support_agent], keys: [2]}
+    team_lead: {user: lead.payments, roles: [support_lead], keys: [1]}
+    manager: {user: head.support, roles: [support_head]}
+    vp: {user: vp.cx, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {support_agent: frontline, support_lead: team_lead, support_head: manager, vp: vp,
+             founder: founder, finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [1, 2, 3, 4]
+  scope_dimension: support_team
+  scope_key: teams.team_id
+  scope_table: [teams, team_id, name]
+  frequency_source: {default: tickets}
+  golden_breakdown: [support_team, channel, priority, issue_type, agent]
+  anomaly: [agent, tickets_drop]
+  documents:
+    # The Support SLA policy (first-response targets per priority) governs first_response_minutes,
+    # an unsupported MEDIAN card, so its clause has no measurable threshold and is not generated.
+    policies:
+      - id: quality_sop
+        title: Quality SOP
+        intro: Applies to every agent. QA samples five tickets per agent each week.
+        heading: "§3 Reopen-rate threshold"
+        metric: reopen_rate
+        dimension: agent
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the reopen-rate threshold
+        rule: "The reopen rate of an agent must not exceed {threshold} of resolved tickets in any month; above it, the agent is coached by QA."
+        sections:
+          - {heading: "§4 Tone", text: "Replies use the customer's language where possible."}
+      - id: escalation_matrix
+        title: Escalation matrix
+        heading: "§2 Escalation limit"
+        metric: escalations
+        dimension: support_team
+        comparator: lte
+        period: week
+        breach: 1
+        ask: the escalation limit
+        rule: "A support team must not exceed {threshold} escalations in any week."
+      - id: service_charter
+        title: Service charter
+        heading: "§1 Minimum CSAT"
+        metric: csat
+        dimension: channel
+        comparator: gte
+        period: month
+        breach: 1
+        ask: the minimum CSAT
+        rule: "CSAT of every channel must be at least {threshold} each month."
+    targets:
+      - {metric: csat, period: month, factor: 1.03}
+      - {metric: tickets_created, period: quarter, factor: 0.95, comparator: lte}
+      - {metric: escalations, period: fiscal_year, factor: 0.9, comparator: lte}

@@ -1,0 +1,315 @@
+# Manufacturing pack (XVI.MFG) - semantic model template. Drafts until approved (IF-SYS-113-V03).
+# Production logs are one row per machine shift run; OEE = availability x performance x quality.
+semantic_model: {id: pack_mfg, version: 1}
+entities:
+  - {id: production_orders, table: production_orders, key: order_id}
+  - {id: production_logs, table: production_logs, key: log_id, grain: one row per machine shift run}
+  - {id: machines, table: machines, key: machine_id}
+  - {id: lines, table: lines, key: line_id}
+  - {id: shifts, table: shifts, key: shift_id}
+  - {id: quality_checks, table: quality_checks, key: check_id, grain: one row per first-pass inspection}
+  - {id: downtime_events, table: downtime_events, key: downtime_id}
+  - {id: bom, table: bom, key: bom_id}
+  - {id: scrap_logs, table: scrap_logs, key: scrap_id}
+joins:
+  - {id: logs_orders, left: production_logs.order_id, right: production_orders.order_id, cardinality: many_to_one, status: approved}
+  - {id: logs_machines, left: production_logs.machine_id, right: machines.machine_id, cardinality: many_to_one, status: approved}
+  - {id: logs_shifts, left: production_logs.shift_id, right: shifts.shift_id, cardinality: many_to_one, status: approved}
+  - {id: orders_machines, left: production_orders.machine_id, right: machines.machine_id, cardinality: many_to_one, status: approved}
+  - {id: machines_lines, left: machines.line_id, right: lines.line_id, cardinality: many_to_one, status: approved}
+  - {id: checks_logs, left: quality_checks.log_id, right: production_logs.log_id, cardinality: many_to_one, status: approved}
+  - {id: downtime_logs, left: downtime_events.log_id, right: production_logs.log_id, cardinality: many_to_one, status: approved}
+  - {id: scrap_log_logs, left: scrap_logs.log_id, right: production_logs.log_id, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: good_units
+    label: Good units produced
+    synonyms: [output, production, utpadan, good units]
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.qty_good
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: total_units
+    label: Total units produced
+    synonyms: [gross output, total units]
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.total_qty
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: reject_units
+    label: Rejected units
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.qty_reject
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: scrap_rate
+    label: Scrap rate
+    synonyms: [rejection rate, reject %, rejections]
+    owner: plant_owner
+    type: derived
+    expression: reject_units / total_units * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: inspected_units
+    label: Units inspected
+    owner: plant_owner
+    type: sum
+    entity: quality_checks
+    expression: quality_checks.inspected_qty
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: quality_checks.checked_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: first_pass_units
+    label: Units passing first QC
+    owner: plant_owner
+    type: sum
+    entity: quality_checks
+    expression: quality_checks.passed_first_qty
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: quality_checks.checked_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: first_pass_yield
+    label: First pass yield
+    synonyms: [FPY]
+    owner: plant_owner
+    type: derived
+    expression: first_pass_units / inspected_units * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: downtime_minutes
+    label: Downtime minutes
+    synonyms: [breakdown time, stoppage, downtime]
+    owner: plant_owner
+    type: sum
+    entity: downtime_events
+    expression: downtime_events.duration_min
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: downtime_events.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: run_minutes
+    label: Run minutes
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.run_min
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: up_good
+    additive: true
+  - id: planned_minutes
+    label: Planned production minutes
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.planned_min
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: neutral
+    additive: true
+  - id: ideal_minutes
+    label: Ideal run minutes for the output
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.ideal_cycle_sec * production_logs.total_qty / 60
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: neutral
+    additive: true
+  - id: availability
+    label: Availability
+    synonyms: [uptime, efficiency]
+    owner: plant_owner
+    type: derived
+    expression: run_minutes / planned_minutes * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: performance
+    label: Performance
+    synonyms: [speed efficiency, efficiency]
+    owner: plant_owner
+    type: derived
+    expression: ideal_minutes / run_minutes * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 120}
+  - id: quality
+    label: Quality
+    synonyms: [quality rate]
+    owner: plant_owner
+    type: derived
+    expression: good_units / total_units * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: oee
+    label: OEE
+    synonyms: [overall equipment effectiveness, efficiency]
+    owner: plant_owner
+    type: derived
+    expression: availability * performance * quality / 10000
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: failures
+    label: Breakdowns
+    owner: plant_owner
+    type: count_distinct
+    entity: downtime_events
+    distinct_key: downtime_events.downtime_id
+    filters: ["downtime_events.stop_category = 'Breakdown'", "production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: downtime_events.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: repair_minutes
+    label: Repair minutes
+    owner: plant_owner
+    type: sum
+    entity: downtime_events
+    expression: downtime_events.duration_min
+    filters: ["downtime_events.stop_category = 'Breakdown'", "production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: downtime_events.started_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: true
+  - id: run_hours
+    label: Run hours
+    owner: plant_owner
+    type: sum
+    entity: production_logs
+    expression: production_logs.run_min / 60
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: production_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: up_good
+    additive: true
+  - id: mtbf_hours
+    label: MTBF (hours)
+    synonyms: [mean time between failures, MTBF]
+    owner: maintenance_owner
+    type: ratio
+    numerator: run_hours
+    denominator: failures
+    unit: duration
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: mttr_minutes
+    label: MTTR (minutes)
+    synonyms: [mean time to repair, MTTR]
+    owner: maintenance_owner
+    type: ratio
+    numerator: repair_minutes
+    denominator: failures
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: orders_due
+    label: Orders due
+    owner: plant_owner
+    type: count_distinct
+    entity: production_orders
+    distinct_key: production_orders.order_id
+    filters: ["production_orders.is_test = false"]
+    time: {column: production_orders.planned_end, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: orders_on_time
+    label: Orders completed on plan
+    owner: plant_owner
+    type: count_distinct
+    entity: production_orders
+    distinct_key: production_orders.order_id
+    filters: ["production_orders.on_time = 1", "production_orders.is_test = false"]
+    time: {column: production_orders.planned_end, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: schedule_adherence
+    label: Schedule adherence
+    synonyms: [plan adherence]
+    owner: plant_owner
+    type: derived
+    expression: orders_on_time / orders_due * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: scrap_cost
+    label: Scrap cost
+    synonyms: [rejection cost, rejections]
+    owner: plant_owner
+    type: sum
+    entity: scrap_logs
+    expression: scrap_logs.qty * scrap_logs.standard_cost
+    filters: ["production_orders.is_test = false", "production_logs.is_duplicate = false"]
+    time: {column: scrap_logs.logged_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: plant, label: Plant, column: lines.plant_name, synonyms: [factory, unit], indexable: true, org_binding: plant}
+  - {id: line, label: Line, column: lines.line_name, key: lines.line_id, synonyms: [production line], indexable: true}
+  - {id: machine, label: Machine, column: machines.name, key: machines.machine_id, synonyms: [equipment, asset], indexable: true, high_cardinality: true}
+  - {id: shift, label: Shift, column: shifts.shift_name, synonyms: [A/B/C shift], indexable: true}
+  - {id: product, label: Product, column: production_orders.product_name, synonyms: [part, FG], indexable: true, high_cardinality: true}
+  - {id: downtime_reason, label: Downtime reason, column: downtime_events.stop_category, synonyms: [stop reason, loss category], indexable: true}
+ambiguous_terms: [efficiency, rejections]

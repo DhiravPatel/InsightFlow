@@ -1,0 +1,95 @@
+pack:
+  id: crm
+  version: 0.1.0
+  title: Sales pipeline and CRM
+  spec: XVI.CRM
+  description: Leads, opportunities, stages, activities, quotas and wins for B2B and field sales teams.
+  reference_tables: [leads, opportunities, opportunity_history, activities, sales_reps, teams, quotas, accounts]
+  default_time_column: opportunities.close_date
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [leads_created, mql_to_sql_rate, pipeline_created, open_pipeline, weighted_pipeline,
+                     bookings, deals_won, win_rate, avg_deal_size, sales_cycle_days, quota_attainment,
+                     activities_logged, pipeline_coverage, slipped_deals, stale_opportunities]
+  helper_metrics: [mqls, sqls, deals_closed, cycle_total_days, quota_amount, start_open_pipeline]
+  unsupported_metrics: {}
+  # Modelling notes (ADR-045): opportunities close at closed_at (the card's close_date);
+  # pipeline coverage = open pipeline at the period start / the period's quota; slipped deals =
+  # planned to close in the period and not closed by the planned date; stale_since marks when an
+  # open opportunity stopped receiving activity.
+  persona_kpis:
+    frontline: [activities_logged, deals_won]
+    team_lead: [bookings, quota_attainment, stale_opportunities]
+    manager: [bookings, win_rate, pipeline_coverage, slipped_deals]
+    vp: [bookings, weighted_pipeline, win_rate, pipeline_coverage]
+    founder: [bookings, pipeline_created, win_rate, avg_deal_size]
+    finance: [bookings, weighted_pipeline]
+  # Reps and team leads see their team; the manager sees the Enterprise division.
+  principals:
+    frontline: {user: rep.inside, roles: [sales_rep], keys: [Inside Sales]}
+    team_lead: {user: lead.west, roles: [team_lead], keys: [Enterprise West]}
+    manager: {user: mgr.enterprise, roles: [sales_manager], keys: [Enterprise West, Enterprise South]}
+    vp: {user: vp.sales, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {sales_rep: frontline, team_lead: team_lead, sales_manager: manager, vp: vp, founder: founder,
+             finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [Enterprise West, Enterprise South, Mid-market, Inside Sales]
+  scope_dimension: team
+  scope_key: teams.team_name
+  scope_table: null
+  frequency_source: {default: opportunities, lead_source: leads}
+  golden_breakdown: [team, region, product_line, rep, stage, lead_source]
+  anomaly: [rep, leads_drop]
+  documents:
+    policies:
+      - id: sales_playbook
+        title: Sales playbook
+        intro: Applies to every rep. Sales operations reviews it each quarter.
+        heading: "§3 Stale opportunities"
+        metric: stale_opportunities
+        dimension: rep
+        comparator: lte
+        period: month
+        breach: 2
+        ask: stale opportunities
+        rule: "Every open opportunity needs an activity within 30 days; a rep must not have more than {threshold} stale opportunities in any month."
+        sections:
+          - {heading: "§4 Hand-offs", text: "Won deals are handed to onboarding within two working days."}
+      - id: activity_standard
+        title: Sales activity standard
+        heading: "§1 Weekly activity minimum"
+        metric: activities_logged
+        dimension: rep
+        comparator: gte
+        period: week
+        breach: 2
+        ask: the weekly activity minimum
+        rule: "Each rep must log at least {threshold} activities in any week."
+      - id: quarterly_plan
+        title: Quarterly plan
+        heading: "§2 Pipeline coverage floor"
+        metric: pipeline_coverage
+        dimension: team
+        comparator: gte
+        period: quarter
+        breach: 1
+        ask: the pipeline coverage floor
+        rule: "Pipeline coverage of a team must be at least {threshold} each quarter."
+      - id: discount_authority
+        title: Discount authority matrix
+        heading: "§1 Deal-size approval band"
+        metric: avg_deal_size
+        dimension: region
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the deal-size approval band
+        rule: "Average deal size in a region must not exceed {threshold} in any month without CFO approval."
+    targets:
+      - {metric: bookings, period: month, factor: 1.08}
+      - {metric: pipeline_created, period: quarter, factor: 1.05}
+      - {metric: win_rate, period: fiscal_year, factor: 1.05}
+      - {metric: avg_deal_size, period: month, factor: 1.05}

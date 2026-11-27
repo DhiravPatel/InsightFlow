@@ -30,6 +30,12 @@ class Grant(_Strict):
     can_view_sql: bool = False
     #: ``hierarchy`` (default) scopes rows by org membership; ``all`` is unscoped.
     row_scope: Literal["hierarchy", "all"] = "hierarchy"
+    #: Document collections readable through RAG (IX.8.3) or ["*"]. Documents may further
+    #: restrict themselves to roles and org units (checked in the retrieval query).
+    collections: tuple[str, ...] = ()
+    #: Physical tables readable by constrained text-to-SQL (IX.8.2) or ["*"]; columns of PII
+    #: dimensions are never readable there.
+    tables: tuple[str, ...] = ()
 
 
 class Binding(_Strict):

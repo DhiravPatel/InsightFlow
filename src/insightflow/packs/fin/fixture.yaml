@@ -1,0 +1,140 @@
+# Finance and Accounting fixture (XVI.FIN "Fixture specification"; FX-01..04), declarative engine.
+# Journals carry GL lines; revenue lines raise an AR invoice and expense lines an AP bill
+# (one-to-one), so GL metrics reach customer and vendor. Budgets are phased weekly per budget
+# line (cost centre x GL account). bank_transactions are signed (inflow > 0).
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 2600, small: 260000, medium: 2600000}   # journals
+  seasonality:
+    weekday: {5: 0.35, 6: 0.2}
+    month_end: 1.6
+    growth: 0.18
+    festivals: {2025-10-20: 1.5, 2026-03-31: 2.0}
+  tables:
+    legal_entities:
+      key: entity_id
+      columns: [entity_id, entity_name]
+      rows:
+        - [1, Sarvam Industries]
+        - [2, Sarvam Retail]
+        - [3, Sarvam Exports]
+    cost_centers:
+      key: cost_center_id
+      columns: [cost_center_id, name]
+      rows:
+        - [1, Sales]
+        - [2, Marketing]
+        - [3, Operations]
+        - [4, Technology]
+        - [5, Finance]
+        - [6, Human Resources]
+        - [7, Administration]
+    accounts_chart:
+      key: account_id
+      columns: [account_id, account_name, group_name, account_type]
+      rows:
+        - [1, Product sales, Gross receipts, revenue]
+        - [2, Service income, Gross receipts, revenue]
+        - [3, Raw materials consumed, Materials consumed, cogs]
+        - [4, Freight inward, Materials consumed, cogs]
+        - [5, Salaries and wages, Employee benefits, opex]
+        - [6, Office rent, General overheads, opex]
+        - [7, Advertising, General overheads, opex]
+        - [8, Travel and conveyance, General overheads, opex]
+        - [9, Software subscriptions, General overheads, opex]
+        - [10, Depreciation, Depreciation and amortisation, da]
+        - [11, Interest income, Non-operating income, other_income]
+        - [12, HDFC Bank current, Bank balances, bank]
+        - [13, ICICI Bank collections, Bank balances, bank]
+    journals:
+      key: journal_id
+      driver: true
+      hours: [9, 20]
+      columns:
+        posted_at: {event: true}
+        entity_id: {choice: {1: 0.5, 2: 0.3, 3: 0.2}}
+        source: {choice: {sales: 0.4, purchase: 0.45, manual: 0.15}}
+    gl_entries:
+      key: entry_id
+      parent: journals
+      parent_time: posted_at
+      per_parent: [1, 1, 1, 2]
+      columns:
+        journal_id: {parent: journal_id}
+        entity_id: {parent: entity_id}
+        posting_date: {parent: posted_at}
+        account_id: {choice: {1: 0.24, 2: 0.1, 3: 0.17, 4: 0.04, 5: 0.12, 6: 0.06, 7: 0.07, 8: 0.06, 9: 0.05, 10: 0.04, 11: 0.05}}
+        cost_center_id: {ref: cost_centers, skew: 0.4}
+        acct_type: {lookup: accounts_chart.account_type, by: account_id}
+        base: {money: [4000, 180000]}
+        amount: {expr: "CASE WHEN acct_type = 'revenue' THEN base * 2.6 WHEN acct_type = 'other_income' THEN base * 0.3 WHEN acct_type = 'da' THEN base * 0.4 ELSE base END"}
+        debit: {expr: "CASE WHEN acct_type IN ('revenue', 'other_income') THEN 0 ELSE amount END"}
+        credit: {expr: "CASE WHEN acct_type IN ('revenue', 'other_income') THEN amount ELSE 0 END"}
+        posted: {flag: 0.97}
+        ledger: {const: main}
+        is_test: {flag: 0.003}
+    ar_invoices:
+      key: invoice_id
+      parent: gl_entries
+      parent_time: posting_date
+      parent_where: {acct_type: [revenue]}
+      per_parent: [1]
+      columns:
+        gl_entry_id: {parent: entry_id}
+        customer_account: {choice: {Reliance Retail: 0.18, Tata Consumer: 0.14, DMart: 0.13, Flipkart Wholesale: 0.12, Spencer's: 0.09, BigBasket: 0.1, Metro Cash and Carry: 0.08, Nykaa: 0.06, Lulu Hypermarket: 0.05, More Retail: 0.05}}
+        amount: {parent: credit}
+        issued_at: {parent: posting_date}
+        due_date: {after: issued_at, days: [30, 30.01]}
+        aged_90_at: {after: issued_at, days: [90, 90.01]}
+        paid_at: {after: issued_at, days: [8, 150], null: 0.12}
+    ap_bills:
+      key: bill_id
+      parent: gl_entries
+      parent_time: posting_date
+      parent_where: {acct_type: [cogs, opex]}
+      per_parent: [1]
+      columns:
+        gl_entry_id: {parent: entry_id}
+        vendor_name: {choice: {Asian Paints: 0.08, Blue Dart: 0.12, Infosys BPM: 0.1, Godrej Interio: 0.07, JSW Steel: 0.15, Mahindra Logistics: 0.12, Zoho: 0.08, WeWork India: 0.08, MakeMyTrip: 0.1, Bharti Airtel: 0.1}}
+        amount: {parent: debit}
+        billed_at: {parent: posting_date}
+        due_date: {after: billed_at, days: [45, 45.01]}
+        paid_at: {after: billed_at, days: [12, 120], null: 0.08}
+    bank_transactions:
+      key: txn_id
+      daily: {for_each: legal_entities}
+      columns:
+        entity_id: {parent: entity_id}
+        txn_date: {event: true}
+        account_id: {choice: {12: 0.6, 13: 0.4}}
+        cost_center_id: {ref: cost_centers, null: 0.3}
+        direction: {choice: {inflow: 0.58, outflow: 0.42}}
+        magnitude: {money: [20000, 400000]}
+        amount: {expr: "CASE WHEN direction = 'inflow' THEN magnitude ELSE 0 - magnitude END"}
+    budget_lines:
+      key: budget_line_id
+      count: 42
+      columns:
+        cost_center_id: {ref: cost_centers}
+        account_id: {choice: {3: 0.2, 4: 0.06, 5: 0.2, 6: 0.1, 7: 0.12, 8: 0.1, 9: 0.12, 10: 0.1}}
+    budgets:
+      key: budget_id
+      daily: {for_each: budget_lines, every_days: 7}
+      columns:
+        budget_line_id: {parent: budget_line_id}
+        cost_center_id: {parent: cost_center_id}
+        account_id: {parent: account_id}
+        budget_date: {event: true}
+        amount: {money: [42000, 86000]}
+  quality:
+    - {table: gl_entries, loaded_at: loaded_at, from: posting_date, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in revenue concentrated in one legal entity for one week (FX-02).
+    - {name: revenue_drop, kind: drop, table: gl_entries, column: entity_id, member: 2,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: legal_entity, member: Sarvam Retail}}
+    # A spike in opex driven by one cost centre (large advertising lines in Marketing).
+    - {name: opex_spike, kind: spike, table: gl_entries, week: 2026-08-10, rate: 0.3,
+       set: {cost_center_id: 2, account_id: 7, base: 450000, posted: true, is_test: false},
+       truth: {dimension: cost_center, member: Marketing}}

@@ -1,0 +1,108 @@
+# Sales pipeline and CRM fixture (XVI.CRM "Fixture specification"; FX-01..04), declarative engine.
+# Quotas are daily per rep so any window sums to its quota. stale_since marks when an open
+# opportunity stopped receiving activity (stale until it closes).
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 2600, small: 260000, medium: 2600000}   # leads
+  seasonality: {weekday: {5: 0.45, 6: 0.35}, month_end: 1.15, growth: 0.2,
+                festivals: {2025-10-20: 0.5, 2025-12-25: 0.6}}
+  tables:
+    teams:
+      key: team_id
+      columns: [team_id, team_name, division]
+      rows:
+        - [1, Enterprise West, Enterprise]
+        - [2, Enterprise South, Enterprise]
+        - [3, Mid-market, Commercial]
+        - [4, Inside Sales, Commercial]
+    sales_reps:
+      key: rep_id
+      columns: [rep_id, rep_name, team_id]
+      rows:
+        - [1, Arjun Mehta, 1]
+        - [2, Kavita Nair, 1]
+        - [3, Rohan Desai, 1]
+        - [4, Sneha Pillai, 2]
+        - [5, Vikram Reddy, 2]
+        - [6, Ananya Gupta, 3]
+        - [7, Imran Khan, 3]
+        - [8, Pooja Joshi, 3]
+        - [9, Rahul Verma, 4]
+        - [10, Divya Menon, 4]
+    accounts:
+      key: account_id
+      count: events/4
+      columns:
+        account_name: {format: "Prospect {i}"}
+        region: {choice: {North: 0.24, South: 0.3, West: 0.32, East: 0.14}}
+        industry: {choice: [Manufacturing, Retail, BFSI, Healthcare, IT Services], "null": 0.02}
+    quotas:
+      key: quota_id
+      daily: {for_each: sales_reps}
+      columns:
+        rep_id: {parent: rep_id}
+        quota_date: {event: true}
+        quota_amount: {money: [10000, 18000]}
+    leads:
+      key: lead_id
+      driver: true
+      hours: [9, 20]
+      columns:
+        created_at: {event: true}
+        source: {choice: {website: 0.3, referral: 0.16, partner: 0.14, events: 0.1, outbound: 0.18, paid_search: 0.12}}
+        rep_id: {ref: sales_reps}
+        account_id: {ref: accounts, skew: 0.4}
+        is_spam: {flag: 0.04}
+        mql_at: {after: created_at, days: [1, 10], "null": 0.4}
+        sql_at: {after: mql_at, days: [2, 20], "null": 0.55}
+        has_opportunity: {expr: "CASE WHEN sql_at IS NULL THEN false ELSE true END"}
+    opportunities:
+      key: opportunity_id
+      parent: leads
+      parent_time: created_at
+      parent_where: {has_opportunity: [true]}
+      per_parent: [1]
+      columns:
+        lead_id: {parent: lead_id}
+        rep_id: {parent: rep_id}
+        account_id: {parent: account_id}
+        created_at: {parent: sql_at}
+        amount: {money: [80000, 900000]}
+        product_line: {choice: {CRM Suite: 0.35, Analytics: 0.25, Payments: 0.22, Support Desk: 0.18}}
+        stage: {choice: {closed_won: 0.28, closed_lost: 0.37, negotiation: 0.1, proposal: 0.12, qualification: 0.13}}
+        forecast_probability: {choice: {0.15: 0.35, 0.4: 0.4, 0.7: 0.25}}
+        closed_at: {after: created_at, days: [10, 120], null_unless: {stage: [closed_won, closed_lost]}}
+        planned_close_date: {after: created_at, days: [20, 90]}
+        stale_since: {after: created_at, days: [35, 150], "null": 0.45}
+        is_test: {flag: 0.004}
+    opportunity_history:
+      key: history_id
+      parent: opportunities
+      per_parent: [1, 1, 2, 3]
+      columns:
+        opportunity_id: {parent: opportunity_id}
+        opened_at: {parent: created_at}
+        changed_at: {after: opened_at, days: [1, 60]}
+        to_stage: {choice: [qualification, proposal, negotiation, closed_won, closed_lost]}
+    activities:
+      key: activity_id
+      parent: opportunities
+      per_parent: [1, 2, 3, 4, 6]
+      columns:
+        opportunity_id: {parent: opportunity_id}
+        rep_id: {parent: rep_id}
+        opened_at: {parent: created_at}
+        activity_type: {choice: {call: 0.42, meeting: 0.24, email: 0.24, demo: 0.1}}
+        activity_at: {after: opened_at, days: [0, 30]}
+  quality:
+    - {table: leads, loaded_at: loaded_at, from: created_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in leads created concentrated in one rep for one week (FX-02).
+    - {name: leads_drop, kind: drop, table: leads, column: rep_id, member: 3,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: rep, member: Rohan Desai}}
+    # A spike in open pipeline driven by one team (large deals opened for Enterprise South).
+    - {name: pipeline_spike, kind: spike, table: opportunities, week: 2026-08-10, rate: 0.6,
+       set: {rep_id: 4, amount: 4500000, stage: negotiation},
+       truth: {dimension: team, member: Enterprise South}}

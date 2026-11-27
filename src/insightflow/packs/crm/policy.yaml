@@ -1,0 +1,24 @@
+# Eval policy for the CRM pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [sales_rep, team_lead, sales_manager], metrics: ["*"], dimensions: ["*"], collections: ["*"]}
+    - {roles: [vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, division, team]
+    scoping_roles: [manager]
+    bindings: [{unit_type: team, dimension: team}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: div_ent, parent: company, type: division, name: Enterprise}
+      - {id: div_com, parent: company, type: division, name: Commercial}
+      - {id: team_ew, parent: div_ent, type: team, name: Enterprise West, keys: {team: [Enterprise West]}}
+      - {id: team_es, parent: div_ent, type: team, name: Enterprise South, keys: {team: [Enterprise South]}}
+      - {id: team_mm, parent: div_com, type: team, name: Mid-market, keys: {team: [Mid-market]}}
+      - {id: team_is, parent: div_com, type: team, name: Inside Sales, keys: {team: [Inside Sales]}}
+    memberships:
+      - {user: rep.inside, unit: team_is, role: member}
+      - {user: lead.west, unit: team_ew, role: member}
+      - {user: mgr.enterprise, unit: div_ent, role: manager}

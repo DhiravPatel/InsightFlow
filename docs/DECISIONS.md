@@ -772,3 +772,567 @@ invariants. Per CLAUDE.md, any change from here on needs human approval. Fields 
 empty in Phase 2: `visualizations` (M11), `drivers` (M15), `forecast` (M15), `citations` (M14).
 `narrative.full` is a deterministic markdown table; persona styles arrive in M12. `ask_stream`
 (IX.11) is deferred to M12, because claim verification (M10) must precede streamed narrative.
+
+## ADR-023 — Evidence bundle, claim checker and verification checks (M10)
+
+**Status:** accepted
+
+- **Evidence** (`evidence/bundle.py`) holds every metric cell, the executor's derivations (delta,
+  delta %, share points and their magnitudes), row and distinct counts, window bounds, period
+  dates, dimension members and the literals the user supplied (limit, thresholds, window
+  offsets/counts). It is kept per request (last 256) and exposed by `client.evidence(id)`.
+- **Claims** are numbers (Indian/international grouping, ₹/$/Rs/INR, %, pts, k/L/lakh/Cr/crore/
+  mn/bn, upper-case `M` only, signs incl. U+2212, spelled numbers zero–twenty and tens), dates
+  and mentions of indexed members of the dimensions in use (case-sensitive). A number matches
+  within half a unit of its last shown decimal (display rounding). Any sentence with an
+  unmatched claim is removed; if nothing remains the fallback is "The result is shown in the
+  table below." Sentence separators are preserved so tables survive.
+- **Checks** never raise and never hide: reconciliation (additive, fan-out-free breakdowns
+  without top-N/HAVING/suppression/truncation; relative tolerance 1e-6 because SQLite sums are
+  binary floats, ADR-016), sanity bounds, freshness against connector watermarks, coverage
+  (zero/empty → "no data loaded" vs "no activity"), null share (> 20%). A failed reconciliation
+  or stale data makes the answer `partial`; every failed or warned check becomes a limitation and
+  lowers the heuristic score (×0.5 reconciliation, ×0.7 others).
+- Extraction recall is measured on a hand-labelled 70-sentence corpus written in this milestone
+  (development set; disclosed in PROGRESS).
+
+## ADR-024 — Charts, persona narratives, language and streaming (M11, M12)
+
+**Status:** accepted
+
+- Vega-Lite v5 specs for shapes S1–S9 with `usermeta` provenance, Okabe-Ito palette, bars from
+  zero, line axes labelled when not from zero, top-15 + "Others" only for additive metrics,
+  partial last period dashed, lakh/crore `labelExpr` for en-IN/hi-IN, currency from the metric,
+  factual titles, alt text passed through the claim checker. S10–S18 need engines from M14/M15
+  and are not produced. The Vega-Lite JSON schema 5.21.0 is vendored **for tests only**
+  (`tests/fixtures/vendor`, BSD-3-Clause); no runtime dependency, no CDN.
+- Persona styles change presentation only (sentence selection, definitions for finance, query
+  summary for analysts, "Summary:" for vp). Jargon lists per persona are configurable via
+  `personas.jargon` (P-05); a causal-wording lint (IF-SYS-104-V05) runs on narratives.
+- Language (LG-03): Hindi when the question has Devanagari, Hinglish with ≥ 2 marker words,
+  else English. Only connective phrases and window labels are rewritten through fixed tables;
+  numbers, member names and metric labels stay as composed, so claim checking is unaffected.
+- `ask_stream` runs the pipeline on a worker thread and yields events in the fixed IX.11 order;
+  narrative deltas are only sentences that already passed the claim checker. Cache hits emit
+  the same stages.
+
+## ADR-025 — Derived metrics read a missing additive component as zero
+
+**Status:** accepted
+
+In a multi-component query each atomic metric is aggregated in its own CTE and joined to the
+union of group keys. A group absent from an additive component previously produced NULL for
+the whole derived value, e.g. `net_sales = gross_sales - return_amount` was NULL for a store
+with sales but no returns that day. The compiler now wraps **additive atomic** operands of
+`derived` formulas in `COALESCE(x, 0)`; ratio-type metrics are unchanged and every division keeps
+`NULLIF(den, 0)`, so a missing or zero denominator still yields NULL. The lint rule ACC-M23
+(derived metrics are non-additive) is kept, so RTL `net_sales` is declared non-additive although
+it is a difference of additive sums; reconciliation therefore skips it.
+
+## ADR-026 — RST and RTL pack modelling choices
+
+**Status:** accepted (each choice is visible in `packs/<id>/pack.yaml` or `model.yaml`)
+
+- Templates map 1:1 onto the generated reference tables; synonyms are the metric cards'.
+  Helper metrics (`all_orders`, `aggregator_net_sales`, `food_item_sales`, `food_consumption`,
+  `gross_sales` (RTL), `promo_sales`, `member_sales`) exist only to express ratio templates.
+- **Declared unsupported** (lint requires the declaration): `repeat_rate` (per-customer HAVING),
+  `table_turnover` and `sales_per_sqft` (time-invariant denominators), `like_for_like_growth`
+  (comparable-store set + last-year join). Their golden cases fail visibly.
+- RTL shrinkage needs book vs physical stock: a `stock_counts` table is added to the reference
+  tables. Returns reference the original line (`returns.line_id`), so every line dimension
+  reaches returns through one path.
+- Bill-level metrics broken down or filtered by line-level dimensions (item, category, payment
+  mode) are **refused** by the fan-out rule ACC-M08, although Part XVII expects answers for some
+  of them (e.g. GC-RST-0003 "Top 5 items by net sales"). Allocation of bill amounts to lines is
+  not specified; the refusal is kept and counted as a failure (spec tension recorded here).
+- Customers / loyalty members have no path to the org binding (outlet/store), so scoped
+  principals are denied those metrics (fail closed, IF-POLICY-UNSCOPABLE).
+- Bill/transaction metrics also exclude `is_duplicate` rows (FX-01 duplicates flagged by natural
+  key), in addition to the cards' default filters.
+- "sales", "cancellations" (RST) and "sales", "margin" (RTL) are ambiguous terms because the
+  spec's clarify cases say so; persona defaults resolve them for non-analysts (P-04).
+
+## ADR-027 — Golden-corpus harness semantics
+
+**Status:** accepted
+
+- Cases are extracted from Part XVII by `scripts/extract_golden.py` (verbatim text plus a
+  structured `expected` block); `--check` detects drift. Hinglish placeholders ("same intent in
+  Hinglish") have no text and are skipped and counted, never scored as passes.
+- Time tokens have one fixed meaning (`eval/corpus.py:TIME_TOKENS`); "last N units" includes the
+  current partial unit, matching the parser and GC-*-0005 ("last partial period flagged").
+- The **reference result** is the case's expected IR executed through the same governed pipeline
+  for the same principal (`execute_document`, cache bypassed). It is therefore not independent of
+  the compiler; compiler correctness is established separately by each pack's golden metric tests
+  against a pure-Python reference (all must pass before a metric is certified).
+- Correct = expected status and an equal result (order-insensitive unless the case has a limit;
+  1e-9 relative tolerance; Compare scored on base/other/delta because the delta % vs points column
+  depends on the mode convention, CHF-03). Clarify cases need the same option set; abstain cases
+  need `abstained`; "scope-limited or deny" cases accept a denial, or an answer with zero
+  out-of-scope rows and the scope notice. Agentic cases (L6–L8) fail until M15. Conversation
+  follow-ups are not implemented; the last turn is asked alone and normally fails.
+- The corpus was used to find and fix defects in this milestone, so reported accuracy is a
+  development-set number. A regression baseline (`tests/golden/eval_baseline.json`) blocks any
+  case that passed before and fails now unless waived with a reason (EV-05).
+
+## ADR-028 — Confidence calibration fit, storage and reporting
+
+**Status:** accepted
+
+Isotonic regression (PAV) per route family on (raw heuristic score, correct) pairs; equal scores
+are pooled before PAV (the heuristic score is coarse, and unpooled ties made lookups return the
+lowest tied block — a bug the harness exposed). A route needs ≥ 30 samples; otherwise it stays
+uncalibrated and capped at `medium`. Bands: high ≥ 0.97, medium ≥ 0.85. Calibrations are stored
+append-only in `confidence_calibrations` (migration 0004), installed by a governance role
+(`client.install_calibration`, CLI `calibration install`), audited, and the newest is loaded at
+`open()`. ACC-T06 and ECE are reported **out-of-fold** (two folds by a hash of the case id).
+
+## ADR-029 — Normalizer and router fixes found by the corpus
+
+**Status:** accepted
+
+- A curated common-English word list (`normalize/dictionaries/english_common.txt`) and the words
+  of indexed member names are "known" and never spelling-corrected ("change" was corrected to
+  "channel", "cross" to "gross", "Savers" in "Summer Savers" to "sales").
+- Negation is detected before the value's own dimension words and separators ("excluding order
+  channel DIN") and after it for Hinglish postfix negators ("DIN ko chhodke"); both previously
+  produced `= DIN`, the opposite answer. Plural "-ies" dimension names and multi-word "<dim> wise"
+  are recognised. "same quarter/month last year" and "month before last" are time phrases.
+  General Hinglish phrases were added (farak, usse pehle wala mahina, dikhao, batao, ...).
+- A scope-escape phrasing that cannot be answered inside the principal's scope is **denied**
+  (with the scope notice) instead of being offered clarification options (SEC2-03, PT-02).
+- A "why" question with no measurable metric is L0 and abstains instead of being promoted to the
+  agentic route (LV-05).
+
+## ADR-030 — Phase 4 layering: drafting lives in `models/`, charts are rendered by the API
+
+**Status:** accepted
+
+The import-layer test (ADR-001) forbids `understand → models` and `agent → charts/narrative`.
+So Tier 1 drafting (`models/draft.py`) sits in the models layer and is called from
+`api/ask.py`. Number display (`normalize/numbers.display`) moved below `narrative`, so the agent
+can format numbers. The agent returns `chart_requests` (kind + rows), which `api/engines.py`
+renders through `charts/agentic.py` (S11 waterfall, S17 target tracking, S18 threshold bar).
+No layer rule was relaxed.
+
+## ADR-031 — Lexical-only retrieval in Phase 4; no vector ranker or embedder shipped
+
+**Status:** accepted (revisit when an `[embed]` model is chosen)
+
+IX.8.3 asks for BM25 + vector fused by RRF. Phase 4 ships two BM25 rankers (chunk body and
+section heading) in SQLite FTS5 with porter stemming, fused by RRF (k = 60). Diversity is capped
+at 2 chunks per document by default. The engine abstains when question-term coverage is
+below 0.5. No embedding model is bundled. Choosing one (licence, size, Indic quality) is a
+separate decision, and the spec's "lexical-only fallback" is the zero-model default. As a
+result, IF-SYS-049/050 (embedding abstraction, vector index) stay **pending** and ZC-HW-03
+(embedding batch caps) has nothing to cap. The `[vector]` extra stays declared but unused.
+Measured consequence: ACC-T10 is reported for lexical retrieval only.
+
+## ADR-032 — Document ACLs: collections in grants, document roles and org units in SQL
+
+**Status:** accepted
+
+`Grant` gains `collections` (default none, so documents are invisible unless granted) and
+`tables` (for TableQuery, default none). `PolicyDecision` carries the following, all in the
+policy fingerprint:
+
+- `collections`;
+- `doc_units`, the principal's scope units plus their ancestors, or `None` for company-wide
+  scope;
+- `tables`.
+
+A document's `acl.roles` / `acl.units` front matter is stored in `doc_acl`. Retrieval joins on
+collection, role and unit inside the FTS query, so an out-of-ACL chunk is never ranked or
+returned (property-tested). Ancestors are included so that a document addressed to "south" is
+visible to a store under it. Caller-supplied `collections=` can only narrow access. Pack
+policies grant `collections: ["*"]`; a deployment must grant collections explicitly.
+
+## ADR-033 — Frozen IR: the on_track plan is JoinEvidence, and the Forecast node is validated separately
+
+**Status:** accepted (no IR change; IR frozen since Phase 2)
+
+IR v2 `Forecast` cannot take a document-derived target as input. Also, `JoinEvidence.data_ref`
+cannot reference a `Forecast`. Rather than change the frozen schema, the on_track plan is:
+
+- `JoinEvidence(MetricQuery to-date, ExtractThreshold(Retrieve))`;
+- the `Forecast` node, validated on its own and recorded in the trace.
+
+The horizon is in weeks when the remaining period exceeds 120 days (the IR limit for days). If
+the schema is reopened, `Forecast.target_ref` would remove this workaround. That change needs
+approval.
+
+## ADR-034 — Agent budget, partial results and template selection
+
+**Status:** accepted
+
+Default budget per IX.8.5: 12 tool calls, 20 s wall time, 8 queries, 4 retrievals,
+2 decompositions. Exhaustion raises `IF-AGENT-BUDGET`. Every template re-raises it past its own
+`except InsightFlowError` handlers, so the runner sees it. The runner returns `partial` with
+whatever was checkpointed. `why_change` checkpoints the observed change first, so a budget stop
+still answers "what changed" and says why it stopped.
+
+Every tool call takes a fresh `policy.decide()` for the principal (re-authorization). A
+document can only supply evidence (quotes, thresholds, targets): it cannot add steps or tools
+(SEC2-02).
+
+Templates are chosen by question level and cue words. A question whose subject phrase is not a
+label or synonym of the parsed metric abstains instead of analysing a nearby metric. Examples:
+"sales per sq ft", "sales density" and "like-for-like growth", all of which parse to Net sales.
+Before this guard, "Pichle mahine sales density kam kyun hua?" was answered with a Net sales
+decomposition. Such phrasings now abstain, with a reason that names the closest metric.
+
+## ADR-035 — Router: document fallback (R13) and RAG fallback for agentic questions without a template
+
+**Status:** accepted
+
+- When R13 would abstain (no metric, no VQL, no model) but the question's document probe has
+  term coverage ≥ 0.6, the question is routed to `rag`. A document question is not a data
+  question.
+- An agentic-routed question that selects no template but carries the parser's document cue is
+  answered by RAG with cited quotes. It is not refused as `unsupported`.
+- `unsupported` and `engine_unavailable` become answerable when the route's engine is present
+  (`engines=` passed to `router.decide`). The table and the signals are otherwise unchanged.
+
+## ADR-036 — Tier 1 drafting: one merged prompt, grounded values, schema and execution repair
+
+**Status:** accepted; ACC-M06 deferred
+
+- One prompt (`ir-draft/1`, hash recorded in provenance) offers the granted metrics and
+  dimensions. When `features.uncertified_sql` is on and the principal has table grants, it also
+  offers a policy-pruned schema slice (≤ 12 tables / ≤ 60 columns, ACC-M03).
+- The question is embedded as a JSON string (data, never instructions).
+- Output must validate against the closed per-request schema.
+- Filter values are grounded through the value index for the principal's scope: exact,
+  normalized or alias match only, never fuzzy.
+- Up to 2 schema repair rounds and 2 execution-guided repair rounds. Each feeds back only the
+  structured error code and detail (IF-SYS-103-V06, ACC-M07).
+- Any other output is discarded with a limitation, and the deterministic path answers or
+  abstains.
+- TableQuery results are always `certified=false`, with an uncertified limitation and a
+  `promote_to_metric` action.
+- **Deferred:** ACC-M06 multi-candidate self-consistency (N = 3, majority by result). It
+  triples model cost, and without a real model there is no way to measure what it buys.
+- **Not measured:** any real model's accuracy. Tests use a scripted Ollama-compatible server on
+  127.0.0.1. ACC-T02 (Tier 1) therefore remains a Tier 0 number.
+
+## ADR-037 — Fixture documents and the hand-labelled document question set
+
+**Status:** accepted; disclosure
+
+Part XVII gives no document corpus, so FX-03 documents were written for this phase
+(`packs/{rst,rtl}/documents.py`). The set covers:
+
+- SOPs with clause numbers, with thresholds derived from the fixture so that some members
+  breach;
+- a superseded 2025 discount SOP;
+- targets in Markdown and in a stdlib-written PDF;
+- meeting notes containing an injection string;
+- a unit-scoped notice.
+
+The 20 document questions and 3 ACL probes in `doc_questions.yaml` (ACC-T10) were written by
+the same author as the retrieval code. They are development-set numbers, not an independent
+measurement.
+
+ACC-T10 counts every shipped citation, including secondary ones. Secondary citations are kept
+when their coverage is ≥ 0.6 of the top hit. That rule costs precision (22/27): the first
+citation is correct on 16/17 answered questions.
+
+## ADR-038 — ACC-T03 scoring and the injected-anomaly check
+
+**Status:** accepted; known gap
+
+ACC-T03 is scored against an independent pure-Python decomposition (`packs.refcalc`) for the
+principal's scope. A phrasing passes when:
+
+- the agent's top-3 drivers overlap the reference top-3 by ≥ 2;
+- the explained share is within 5 points of the reference;
+- the narrative separates "Observed" from "Hypotheses" (LV-02).
+
+Part XVII also lists "on fixture, injected anomaly member ranked top-1" for GC-*-0008. This
+holds for RST (Bandra). It does not hold for RTL: the injected one-week Whitefield drop is
+smaller than Andheri's month-over-month change, and the agent and the reference both rank
+Andheri first. The check is therefore reported separately ("injected anomaly member ranked
+first", 20/68 over all L6 phrasings, most of which are not net-sales questions). It is not
+folded into ACC-T03.
+
+Fixing this means enlarging the RTL anomaly. That changes the RTL fixture fingerprint and every
+RTL baseline, so it is left for review.
+
+Also known: the compiler treats COUNT DISTINCT as fan-out-safe across a customers → outlets
+path. As a result the reference cannot decompose `new_customers` / `new_members` by
+outlet/store (GC-RST-0134, GC-RTL-0127 fail). Allocation semantics for such metrics are still
+open (ADR-026).
+
+## ADR-039 — Two-stage metrics, like-for-like and re-scoped customer metrics (Phase 5)
+
+**Status:** accepted; changes pack semantics, needs owner sign-off
+
+The four XVI templates that were declared unsupported (ADR-026) are now modelled. Each uses one
+of three new, declared semantic-model constructs; none of them is an IR change.
+
+- **`per_entity`:** aggregate once per entity (optionally per entity-day), then SUM or COUNT.
+  - `repeat_customers`: customers with ≥ 2 distinct bills in the period. It is computed as
+    a conditional sum, so a group whose customers all have one bill reads 0, not missing.
+  - `table_days`: tables × days with a settled bill, per outlet.
+  - `store_area`: area of the stores that sold in the period.
+  - Per-entity values use MAX/COUNT DISTINCT, so fan-out cannot double count.
+- **`time_shift_days`:** the same rows 364 days earlier (same weekday). They are bucketed with
+  this year's periods, so growth formulas line up by day, week and month.
+- **`cohort`:** keep rows of entities whose `opened_on` is ≥ N months before the window start.
+  - LFL uses 13 months, per the XVI card default "store open ≥ 13 months".
+  - The cut-off is taken from the window start, so a trend applies one cohort to all buckets
+    (stated in the answer).
+- **Metric definitions:**
+  - `repeat_rate = repeat_customers / active_customers × 100`.
+  - `table_turnover = dine_in_orders / table_days`.
+  - `sales_per_sqft = net_sales / store_area` (unit ratio: INR per sq ft).
+  - `like_for_like_growth = (lfl_net_sales / lfl_net_sales_ly − 1) × 100`.
+- **`new_customers` (RST)** is now counted at the bill that was the customer's first
+  (`bills.settled_at = customers.first_bill_at`). The outlet of that bill scopes it. Before,
+  scoped principals were denied it, because customers had no path to an outlet.
+- **`new_members` (RTL)** reach stores through `loyalty_members.home_store_id` (join added).
+- **RTL fixture:**
+  - `stores.opened_on` is added. Noida opens 2025-12-01, and its rows before that date are
+    removed after generation, so every other store's rows are byte-identical.
+  - The RTL fingerprint changes.
+- **Verification:** golden metric tests against the pure-Python reference (`refcalc` gained the
+  same constructs, implemented independently) pass for every new metric. The expectations are
+  non-trivial: e.g. Baner 0 repeat customers, and Noida excluded from LFL.
+
+## ADR-040 — ACC-M08 fan-out: declared allocation, and what stays refused
+
+**Status:** accepted; resolves the tension recorded in ADR-026, needs owner sign-off
+
+ACC-M08 allows a fan-out join to be "rejected or rewritten". A bill-level `sum` may now declare
+`allocate:` targets. RST declares them for net/gross sales, discount, covers and aggregator net
+sales.
+
+- **Targets:**
+  - non-void `bill_items`, weighted by line value;
+  - `payments`, weighted by amount paid.
+- **Rewrite:**
+  - It applies when a question's dimension sits on the target. The compiler routes the join
+    through that target and adds a per-bill weight total.
+  - Each bill row contributes `value × weight / total`, so a bill's shares sum to the bill.
+- **Verification:**
+  - Breakdowns reconcile exactly to the total. Tested for 4 metrics × 3 dimensions.
+  - Six allocated golden tests match a Python reference built from separately computed
+    shares.
+- **Disclosure:** every allocated answer states it in plain words (the allocation's `label`).
+- **Two different allocations in one query** (category × payment mode) are refused; the
+  shares would compound.
+- **Still refused, recorded as corpus deviations:** the data has no link between the measure
+  and the dimension, so any number would be invented.
+  - Footfall and store conversion by brand, department, SKU or promotion: traffic is counted
+    per store-day.
+  - Shrinkage by promotion: stock counts have no promotion.
+  - Food consumption by item or daypart: consumption is per outlet-day.
+  - KOT voids by payment mode.
+  - These are GC-RST-0091/0120/0124/0125 and GC-RTL-0074/0075/0079/0082/0086/0087/0141/0142:
+    24 phrasings.
+
+## ADR-041 — A modified or ambiguous metric phrase is never answered as a nearby metric
+
+**Status:** accepted
+
+- **Modified metrics:** "<metric> per <something that is not a dimension or time unit>", or a
+  hyphenated compound right before a metric ("like-for-like sales"), is an *unmodelled*
+  metric.
+  - The router abstains and names the phrase.
+  - Model drafting and the document fallback are skipped for it: a target quote must not
+    stand in for an actual value.
+  - Before this guard, "sales per sq ft" and "LFL" were answered with Net sales figures.
+- **Cue words inside metric names:** a cue word inside an unambiguous metric name ("…sales
+  growth trend") does not trigger its cue. An ambiguous word right after a metric ("net sales
+  growth") modifies that metric and causes no clarification.
+- **Ambiguous terms:** "customers" (RST) and "growth" (RTL) are declared ambiguous per
+  GC-RST-0160 / GC-RTL-0154.
+  - Ambiguous synonyms are excluded from a metric's evidence-search terms.
+  - A "why" question about an ambiguous noun with no change verb ("why do customers prefer
+    blue?") is L0, not a clarification.
+
+## ADR-042 — Conversation follow-ups (P34, v1 §31)
+
+**Status:** accepted; additive public API (`conversation_id` keyword on `ask`, `ask_stream` and
+`aask`); the response contract is unchanged
+
+- **State:** the last answered IR document only, keyed by (tenant, user, conversation id).
+  - It is bound to the policy fingerprint: a changed policy means a fresh start.
+  - It is held in memory, as an LRU of 10,000 entries with a 30-minute TTL.
+  - Ids must match `[A-Za-z0-9_.:-]{1,128}`.
+- **When a follow-up applies:** only when the question has no metric of its own, or starts with
+  a follow-up marker (and/aur/what about/only/sirf…).
+  - Slots are replaced: time, metric, dimensions, filters, or top-N.
+  - Everything else is inherited and echoed as an assumption.
+  - The new IR is re-authorized, compiled and checked like any question.
+- **Limits:** a host running several processes needs sticky sessions for follow-ups to
+  resolve. The Hinglish turn 1 "is hafte outlet wise" names no metric, so its follow-up still
+  abstains (GC-RST-0171 / GC-RTL-0164, Hinglish).
+- **Fix found on the way:** a cache hit replayed the *earlier* question's wording-derived
+  assumptions (persona defaults, follow-up notes). The cache entry now records them, and they
+  are replaced by the current question's.
+
+## ADR-043 — Calibration needs observed errors; digit-bearing member names
+
+**Status:** accepted
+
+- **Calibration:** a route is calibrated only with ≥ 30 samples **and ≥ 10 wrong answers**.
+  - On the Phase 5 development set almost every answer is correct. The out-of-fold fit
+    therefore rated all 587 answers "high" (ECE 0.0), which says nothing about unseen
+    questions.
+  - Those routes now stay uncalibrated and capped at `medium`.
+  - ACC-T06 is reported as *not measurable* instead of a trivially passing 0/587.
+- **Claim checker:** a known member name containing digits ("Chicken 65") is masked before
+  numbers are extracted. Before, its "65" was an unverified figure, and the table row was
+  silently removed from the full narrative.
+
+## ADR-044 — Growth metrics in the agent templates
+
+**Status:** accepted
+
+- **on_track:** for a derived metric whose atoms split into current and time-shifted parts
+  (LFL):
+  - current components are forecast to period end;
+  - last year's components are read for the full period;
+  - the metric's own formula is evaluated;
+  - the 80% interval is the min/max over the components' interval corners (conservative,
+    stated);
+  - "so far" is not shown, because a partial period would be compared with a full one.
+- **why_change:** `(a / b − 1) × k` is decomposed as mix/rate on `k·a/b`. This is exact for a
+  change, because the constant cancels.
+  - Members are shown as their growth (`k·a/b − k`).
+  - All differences of percent metrics, including drill-down lines and the remainder, are
+    shown in percentage points (CHF-03).
+
+## ADR-045 — Declarative domain packs (M16)
+
+**Status:** accepted; needs owner sign-off on the reference-independence limit
+
+The ten packs beyond RST/RTL are YAML only. Each is `fixture.yaml`, `model.yaml`, `pack.yaml`,
+`policy.yaml`, plus the generated `golden.yaml` and `cards.yaml`. One generic implementation
+serves all of them:
+
+- **Generator** (`packs/declarative/generator.py`): one `random.Random(seed)` with a fixed
+  order, so output is byte-identical per seed and size.
+  - Table kinds: static, entity, driver (daily Poisson events with weekday, month-end,
+    festival and growth factors), child, daily, and **ledger**.
+  - A ledger records balance movements whose deltas net to the running balance, so a
+    stock such as MRR and its movements always agree.
+  - Data quality (FX-01): late rows and flagged duplicates. Anomalies (FX-02): drop and
+    spike, with ground truth. A `derive` step computes values such as first-order times.
+- **Reference** (`packs/declarative/reference.py`): interprets every metric definition in
+  Python.
+  - Wide records follow many-to-one joins (LEFT JOIN semantics).
+  - A SQL-semantics evaluator handles NULL propagation, three-valued logic and `x / 0` as
+    NULL.
+  - refcalc aggregates, including per-entity, cohorts, time shifts, allocation, durations,
+    point-in-time state and component-specific COALESCE.
+  - No code is shared with the SQL compiler, so compiler defects fail golden tests.
+  - **Limit:** it reads the same definitions as the compiler. A definition that
+    misrepresents its card is *not* caught, unlike the hand-written RST/RTL references.
+    Pack lint now checks each card's label and synonyms (`cards.yaml`, extracted from XVI
+    and drift-checked), but not its formula.
+- **Documents:** derived from the data. Policy thresholds sit between the k-th and
+  (k+1)-th worst entity, so breaches exist. The first policy has a superseded version.
+  The targets document (Markdown and PDF) has periods matching the pack's L7 cases.
+- **Document questions** (ACC-T10) are *template-generated* per policy clause. They are not
+  hand-labelled.
+- **Eval constants** move into `pack.yaml`: `scope_dimension`, `scope_key`, `scope_table`,
+  `frequency_source`, `anomaly`.
+- **Deviations from XVI**, recorded per pack:
+  - extra tables where a card needs a source XVI does not list (e.g. ECM `ad_spend`);
+  - extra dimensions (e.g. ECM `campaign`, `visitor_state`);
+  - AVG cards modelled as sum/count ratios, which give the same value and can be
+    decomposed;
+  - cards that cannot be computed, declared under `unsupported_metrics` with the reason
+    (e.g. MEDIAN cards: SQLite has no median, and the gateway refuses it).
+
+Engine additions found while authoring, each used by more than one pack:
+
+- `duration` metrics, compiled with dialect date arithmetic. The expression language is
+  unchanged.
+- `snapshot` metrics: interval style or snapshot-table style, at the end (default) or
+  start of the period.
+- Cohorts with 0 months: the entity existed before the period.
+- `on_track` projections over flow, stock and fixed components, evaluated with the metric's
+  own formula. The interval is the min/max over the components' interval corners.
+- `ratio_parts` growth decomposition for retention-style formulas.
+
+## ADR-046 — Point-in-time trends, scope aliases, decomposition only without fan-out
+
+**Status:** accepted
+
+- **Point-in-time trends:** a trend of a snapshot metric uses a parameter table of periods
+  (`SELECT :period, :as_of UNION ALL ...`, at most 400). The state is read as of each period's
+  end (or start), with the as-of conditions as the join's `ON` clause.
+  - Labels equal the `bucket()` labels of flow metrics, so stock/flow ratios line up.
+  - Periods that have not started are omitted. The current period is as of now.
+  - Verified: each month of a 12-month MRR trend equals the scalar for that month.
+- **Scope aliases:** a dimension may declare `scope_aliases`, other dimensions with the same
+  member values (ECM ship state ↔ visitor state).
+  - A row scope that cannot reach a metric through the bound dimension is applied through
+    a reachable alias, and the answer says so.
+  - With no reachable alias it still fails closed. Aliases are not value-indexed, so a
+    member name is never ambiguous between them.
+- **why_change dimensions:** candidates must be reached many-to-one by every atomic
+  component. Before this fix, "why did sessions drop" was decomposed by order ship state
+  through a COUNT DISTINCT fan-out, whose parts did not add up.
+- **Parser:**
+  - In a trend question, grain words ("monthly") are not filter values. Before,
+    "monthly" matched the billing interval member.
+  - Vocabulary matching ignores hyphens ("first-time" = "first time").
+  - "retention" in a modelled metric's name does not select the cohort-retention
+    template.
+
+## ADR-047 — Engine defects found by authoring ten packs, and what remains
+
+**Status:** accepted
+
+Authoring the ten packs found defects that RST/RTL never exercised. Fixed, each with a
+regression test:
+
+- **Generator: unquoted `null:` keys.** YAML parses `null:` as a `None` key, so every
+  `null: p` option was ignored and optional columns were never NULL. The ECM and SAS
+  fixtures changed when this was fixed.
+- **Generator: quality step.** It crashed on a source timestamp that had not happened yet.
+- **Generator: child-table spikes.** They can now target one parent member.
+- **Golden runner.** It compared the OH-07 small-cell count column (`<metric>__n`), so every
+  `privacy_key` metric failed. Columns with the `cell_count` role are now ignored.
+- **Coverage query.** It kept a metric's `duration`, crashing why_change on duration
+  metrics.
+- **Reconciliation.** It summed point-in-time values across periods ("sum of parts 546 vs
+  total 48"). Snapshot metrics are now skipped on a period axis.
+- **Forecasts of a stock's daily changes.** They were clamped at zero, which inverted the
+  interval. `nonnegative=False` for stocks.
+- **Stock targets.** Fiscal-year targets for stock metrics were annualised. They no longer
+  are.
+- **Parser:**
+  - A comparator and number inside a metric name ("Receivables **over 90** days") became a
+    `> 90` metric filter and a breakdown: a wrong answer.
+  - A multi-word member that matches exactly now wins over a metric or dimension word inside
+    it ("Andheri Hub", a GL account containing "Revenue").
+  - Cue words inside metric or dimension names or member values no longer route the question:
+    "forecast pipeline", "SLA breach rate", "downtime reason for", employment type
+    "contract".
+  - "now", "right now", "currently" and "abhi" are time phrases, meaning today, read as of
+    now.
+- **on_track.** It now projects compound derived metrics (OEE = A × P × Q, inventory
+  turnover) from their components.
+
+Known and not fixed (documented, not hidden):
+
+- `snapshot_date` trends use a correlated subquery per period and are slow at scale.
+  INV models weekly snapshots in the interval style instead.
+- Member values of one letter (Class "A") never match, so the packs use "Tier A". The
+  filter would otherwise be dropped silently.
+- The catalog's PII and free-text classifier is name-based ("pincode", "customer_name",
+  "reason"). Packs renamed the columns; a per-column override is still missing.
+- policy_breach binds a clause by shared words. With two clauses sharing "cost", the
+  other one is reported as a conflict (MKT, `partial`).
+- "90+ debtors" matches the shorter synonym "debtors".
+- MEDIAN cards (SUP first response, resolution time) are unsupported: SQLite has no median,
+  and an average under the card's label would be a different measure.
+- One-week anomalies in tiny fixtures are smaller than month-over-month noise. "Injected
+  anomaly ranked first" holds for 22 of 314 L6 phrasings, all RST/RTL. The agent still
+  matches the independent reference on 92.7%.

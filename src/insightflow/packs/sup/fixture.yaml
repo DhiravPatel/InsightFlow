@@ -1,0 +1,106 @@
+# Customer Support fixture (XVI.SUP "Fixture specification"; FX-01..04), declarative engine.
+# Tickets carry the SLA-breach and reopen flags recorded by the ticketing system.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 2600, small: 260000, medium: 2600000}   # tickets created
+  seasonality:
+    weekday: {5: 0.7, 6: 0.6}
+    month_end: 1.15
+    growth: 0.18
+    festivals: {2025-10-20: 1.6, 2025-11-11: 1.4, 2026-03-31: 1.3}
+  tables:
+    teams:
+      key: team_id
+      columns: [team_id, name]
+      rows:
+        - [1, Payments]
+        - [2, Onboarding]
+        - [3, Technical]
+        - [4, Billing]
+    agents:
+      key: agent_id
+      columns: [agent_id, name, team_id]
+      rows:
+        - [1, Ravi, 1]
+        - [2, Priya, 1]
+        - [3, Arjun, 1]
+        - [4, Sneha, 1]
+        - [5, Kiran, 2]
+        - [6, Divya, 2]
+        - [7, Manoj, 2]
+        - [8, Lakshmi, 2]
+        - [9, Vikram, 3]
+        - [10, Ananya, 3]
+        - [11, Rahul, 3]
+        - [12, Meera, 3]
+        - [13, Suresh, 4]
+        - [14, Kavya, 4]
+        - [15, Imran, 4]
+        - [16, Pooja, 4]
+    sla_policies:
+      key: sla_id
+      columns: [sla_id, priority, first_response_target_min, resolution_target_hours]
+      rows:
+        - [1, P1, 30, 8]
+        - [2, P2, 120, 24]
+        - [3, P3, 480, 72]
+        - [4, P4, 1440, 120]
+    tickets:
+      key: ticket_id
+      driver: true
+      hours: [7, 22]
+      columns:
+        channel: {choice: {email: 0.34, chat: 0.31, phone: 0.2, WhatsApp: 0.15}}
+        priority: {choice: {P1: 0.08, P2: 0.27, P3: 0.45, P4: 0.2}}
+        issue_type: {choice: {Payment failure: 0.24, Refund: 0.2, Login failure: 0.18, Delivery delay: 0.16, KYC: 0.1, Other: 0.12}}
+        agent_id: {ref: agents, skew: 0.3}
+        created_at: {event: true}
+        first_reply_at: {after: created_at, minutes: [3, 900]}
+        resolved_at: {after: created_at, hours: [0.5, 160], null: 0.05}
+        status: {expr: "CASE WHEN resolved_at IS NULL THEN 'open' ELSE 'resolved' END"}
+        sla_breached: {flag: 0.13}
+        reopened: {flag: 0.08, null_unless: {status: [resolved]}}
+        agent_touches: {choice: {1: 0.68, 2: 0.22, 3: 0.1}}
+        is_spam: {flag: 0.02}
+    ticket_events:
+      key: event_id
+      parent: tickets
+      parent_time: created_at
+      per_parent: [1, 1, 2, 2, 3]
+      columns:
+        ticket_id: {parent: ticket_id}
+        ticket_created: {parent: created_at}
+        event_type: {choice: {reply: 0.62, note: 0.2, escalated: 0.07, reassigned: 0.11}}
+        event_at: {after: ticket_created, hours: [0.1, 72]}
+    csat_responses:
+      key: response_id
+      parent: tickets
+      parent_time: created_at
+      parent_where: {status: [resolved]}
+      per_parent: [0, 0, 1]
+      columns:
+        ticket_id: {parent: ticket_id}
+        ticket_resolved: {parent: resolved_at}
+        score: {choice: {1: 0.08, 2: 0.07, 3: 0.12, 4: 0.33, 5: 0.4}}
+        satisfied: {expr: "score >= 4"}
+        responded_at: {after: ticket_resolved, hours: [1, 48]}
+    conversations:
+      key: conversation_id
+      parent: tickets
+      parent_time: created_at
+      per_parent: [1]
+      columns:
+        ticket_id: {parent: ticket_id}
+        started_at: {parent: created_at}
+        messages: {int: [1, 14]}
+  quality:
+    - {table: tickets, loaded_at: loaded_at, from: created_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in tickets created concentrated in one agent for one week (FX-02).
+    - {name: tickets_drop, kind: drop, table: tickets, column: agent_id, member: 9,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: agent, member: Vikram}}
+    # The spec's second anomaly (a first_response_minutes spike driven by one support team)
+    # is not injected: that MEDIAN card is unsupported, and the engine's child-table spike
+    # cannot target one team's tickets, so its ground truth would be false.

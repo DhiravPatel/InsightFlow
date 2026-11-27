@@ -1,0 +1,147 @@
+# HR and People fixture (XVI.HRP "Fixture specification"; FX-01..04), declarative engine.
+# employees carry hire/exit dates (headcount = state as of a date); employment_events is a
+# ledger of hire (+1) and exit (-1) movements per employee, so headcount and the event counts
+# always agree. Attendance has one row per active employee per week (absence, overtime, and
+# the weekly sample used for average headcount).
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 300, small: 30000, medium: 300000}   # requisitions opened
+  seasonality: {weekday: {5: 0.3, 6: 0.2}, month_end: 1.0, growth: 0.1}
+  tables:
+    departments:
+      key: department_id
+      columns: [department_id, name]
+      rows:
+        - [1, Engineering]
+        - [2, Sales]
+        - [3, Operations]
+        - [4, Finance]
+        - [5, Customer Support]
+        - [6, Human Resources]
+    locations:
+      key: location_id
+      columns: [location_id, name]
+      rows:
+        - [1, Bengaluru]
+        - [2, Mumbai]
+        - [3, Pune]
+        - [4, Gurugram]
+        - [5, Chennai]
+    grades:
+      key: grade_id
+      columns: [grade_id, grade_name, base_pay]
+      rows:
+        - [1, G1, 32000]
+        - [2, G2, 55000]
+        - [3, G3, 90000]
+        - [4, G4, 150000]
+        - [5, G5, 260000]
+    employees:
+      key: employee_id
+      count: 270
+      columns:
+        employee_name: {format: "Employee {i}"}
+        department_id: {ref: departments, skew: 0.4}
+        location_id: {ref: locations, skew: 0.5}
+        grade_id: {choice: {1: 0.3, 2: 0.32, 3: 0.22, 4: 0.12, 5: 0.04}}
+        employment_type: {choice: {full-time: 0.82, contract: 0.18}}
+        # Tenure band as of the fixture date; the hire date is drawn inside the band.
+        tenure_band: {choice: {"<1 year": 0.24, "1-3 years": 0.36, "3-5 years": 0.24, "5+ years": 0.16}}
+        epoch: {const: 2019-01-01 00:00:00}
+        h_new: {after: epoch, days: [2480, 2840], null_unless: {tenure_band: ["<1 year"]}}
+        h_mid: {after: epoch, days: [1750, 2479], null_unless: {tenure_band: ["1-3 years"]}}
+        h_old: {after: epoch, days: [1020, 1749], null_unless: {tenure_band: ["3-5 years"]}}
+        h_vold: {after: epoch, days: [0, 1019], null_unless: {tenure_band: ["5+ years"]}}
+        hired_at: {expr: "COALESCE(h_new, h_mid, h_old, h_vold)"}
+        exited_at: {after: hired_at, days: [120, 1800], null: 0.5}
+        exit_type: {choice: {resignation: 0.76, termination: 0.24}}
+        fte: {const: 1}
+        is_test: {flag: 0.004}
+    employment_events:
+      key: event_id
+      ledger:
+        parent: employees
+        start: hired_at
+        end: exited_at
+        base: fte
+        steps: [0]
+        types: {transfer: 1}
+        up: [transfer]
+        open_type: hire
+        close_type: exit
+      columns:
+        employee_id: {parent: employee_id}
+    attendance:
+      key: attendance_id
+      daily: {for_each: employees, every_days: 7, within: {start: hired_at, end: exited_at}}
+      columns:
+        employee_id: {parent: employee_id}
+        week_start: {event: true}
+        scheduled_days: {const: 5}
+        unplanned_absent_days: {choice: {0: 0.82, 1: 0.13, 2: 0.04, 3: 0.01}}
+        overtime_hours: {choice: {0: 0.55, 2: 0.18, 4: 0.14, 6: 0.08, 10: 0.05}}
+    payroll_runs:
+      key: payroll_id
+      daily: {for_each: employees, every_days: 30, within: {start: hired_at, end: exited_at}}
+      columns:
+        employee_id: {parent: employee_id}
+        grade_ref: {parent: grade_id}
+        run_date: {event: true}
+        base_pay: {lookup: grades.base_pay, by: grade_ref}
+        pay_factor: {float: [0.92, 1.12], round: 3}
+        gross_pay: {expr: "base_pay * pay_factor"}
+        employer_contribution: {expr: "base_pay * pay_factor * 0.12"}
+    trainings:
+      key: training_id
+      parent: employees
+      parent_time: hired_at
+      per_parent: [0, 0, 1, 1, 2, 3]
+      columns:
+        employee_id: {parent: employee_id}
+        hired_ref: {parent: hired_at}
+        completed_at: {after: hired_ref, days: [7, 900]}
+        hours_completed: {choice: {2: 0.3, 4: 0.35, 8: 0.25, 16: 0.1}}
+    leave_requests:
+      key: leave_id
+      parent: employees
+      parent_time: hired_at
+      per_parent: [0, 1, 1, 2]
+      columns:
+        employee_id: {parent: employee_id}
+        hired_ref: {parent: hired_at}
+        requested_at: {after: hired_ref, days: [20, 700]}
+        leave_days: {choice: {1: 0.4, 2: 0.3, 3: 0.2, 5: 0.1}}
+        leave_type: {choice: {casual: 0.5, sick: 0.3, earned: 0.2}}
+    requisitions:
+      key: requisition_id
+      driver: true
+      hours: [10, 18]
+      columns:
+        department_id: {ref: departments, skew: 0.4}
+        location_id: {ref: locations, skew: 0.5}
+        grade_id: {choice: {1: 0.32, 2: 0.33, 3: 0.2, 4: 0.11, 5: 0.04}}
+        opened_at: {event: true}
+        filled_at: {after: opened_at, days: [18, 140], null: 0.12}
+    candidates:
+      key: candidate_id
+      parent: requisitions
+      parent_time: opened_at
+      per_parent: [1, 2, 2, 3, 4]
+      columns:
+        requisition_id: {parent: requisition_id}
+        req_opened: {parent: opened_at}
+        candidate_name: {format: "Candidate {i}"}
+        offer_status: {choice: {none: 0.45, accepted: 0.4, declined: 0.15}}
+        decided_at: {after: req_opened, days: [12, 120], null_unless: {offer_status: [accepted, declined]}}
+  quality:
+    - {table: requisitions, loaded_at: loaded_at, from: opened_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in headcount concentrated in one department for one week (FX-02):
+    # a wave of exits in Customer Support in the week of 2026-09-14.
+    - {name: headcount_drop, kind: drop, table: employment_events, column: department_id, member: 5,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: department, member: Customer Support}}
+    # A spike in attrition driven by one location (Pune): exits in the week of 2026-08-10.
+    - {name: attrition_spike, kind: drop, table: employment_events, column: location_id, member: 3,
+       week: 2026-08-10, pct: [0.18, 0.30], truth: {dimension: location, member: Pune}}

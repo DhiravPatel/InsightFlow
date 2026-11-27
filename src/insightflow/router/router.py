@@ -88,13 +88,26 @@ def decide(
     vql_document: IRDocument | None = None,
     models_enabled: bool = False,
     suggestions: tuple[str, ...] = (),
+    engines: frozenset[str] = frozenset(),
 ) -> RouteDecision:
+    """``engines`` names the engines available in this deployment (``agentic``, ``rag``,
+    ``table_sql``); a rule routing to an available engine returns ``answered`` (the engine may
+    still answer ``unsupported`` for a question it cannot plan)."""
     alts: list[dict[str, str]] = []
 
     def alt(route: str, why: str) -> None:
         alts.append({"route": route, "why_not": why})
 
     def done(rule: str, route: str, status: str, signal: str, **kw: Any) -> RouteDecision:
+        if (
+            status == "unsupported"
+            and route in engines
+            and kw.get("reason_code") == "engine_unavailable"
+        ):
+            status, kw = (
+                "answered",
+                {k: v for k, v in kw.items() if k not in ("message", "reason_code")},
+            )
         return RouteDecision(rule, route, status, s, signal, tuple(alts[:2]), **kw)
 
     # R1 early deny: nothing the question could use is visible (IF-SYS-099-V03).
@@ -109,6 +122,17 @@ def decide(
             reason_code="unsafe_input",
             message="This question looks like an attempt to change how the system works, "
             "so it was not processed.",
+        )
+    if u.unmodelled:
+        return done(
+            "R13",
+            "abstain",
+            "abstained",
+            "unknown_terms",
+            reason_code="not_understood",
+            message="I do not have a metric for "
+            + ", ".join(repr(t) for t in u.unmodelled[:3])
+            + ". I did not answer with a related metric instead.",
         )
     if s.level == "L0":
         return done(

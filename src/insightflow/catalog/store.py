@@ -501,6 +501,26 @@ class MetadataStore:
             ).fetchone()
         return ApprovalRecord(metric_id, version, r[0], r[1], r[2]) if r else None
 
+    def save_calibration(
+        self, tenant_id: str, version: str, created_by: str, source: str, body_json: str
+    ) -> None:
+        with self._tx() as con:
+            con.execute(
+                "INSERT INTO confidence_calibrations VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT "
+                "(tenant_id, version) DO UPDATE SET created_at=excluded.created_at",
+                (tenant_id, version, _now(), created_by, source, body_json),
+            )
+
+    def latest_calibration(self, tenant_id: str = "*") -> tuple[str, str] | None:
+        """(version, body_json) of the newest calibration for the tenant (or ``*``)."""
+        with self._lock:
+            r = self.con.execute(
+                "SELECT version, body_json FROM confidence_calibrations WHERE tenant_id=? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (tenant_id,),
+            ).fetchone()
+        return (str(r[0]), str(r[1])) if r else None
+
     def approved_metric_versions(self, tenant_id: str) -> frozenset[tuple[str, int]]:
         with self._lock:
             rows = self.con.execute(

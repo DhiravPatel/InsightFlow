@@ -63,6 +63,10 @@ ignore = ["S101"]  # assert is fine in tests; src/ uses explicit raises
 "tests/**" = ["S", "N802", "E501", "PT018"]  # tests embed verbatim spec YAML
 "src/insightflow/compile/dialects.py" = ["E501"]  # one SQL template per line reads best
 "src/insightflow/normalize/normalizer.py" = ["RUF001"]  # Devanagari letters are intentional
+# Fixture generators: DDL reads best one table per line; seeded `random` is the point (FX-01).
+"src/insightflow/packs/*/generate.py" = ["E501", "S311"]
+# Fixture documents: one sentence per line keeps chunking and quotes exact; en dashes are text.
+"src/insightflow/packs/*/documents.py" = ["E501", "RUF001"]
 
 [tool.mypy]
 python_version = "3.11"

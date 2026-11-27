@@ -1,0 +1,95 @@
+pack:
+  id: log
+  version: 0.1.0
+  title: Logistics and Delivery
+  spec: XVI.LOG
+  description: Shipments, routes, riders/drivers, hubs, delivery attempts and costs.
+  # The eight listed reference tables plus route_runs (route cost per run day, needed by cost
+  # per shipment).
+  reference_tables: [shipments, delivery_attempts, routes, hubs, riders, vehicles, fuel_logs, pincodes,
+                     route_runs]
+  default_time_column: shipments.created_at
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [shipments, delivered, on_time_delivery_rate, first_attempt_success, rto_rate,
+                     avg_delivery_hours, cost_per_shipment, deliveries_per_rider, fuel_cost,
+                     damaged_shipments, cod_pending]
+  helper_metrics: [delivered_on_time, first_attempt_deliveries, rto_shipments, closed_shipments,
+                   total_delivery_hours, timed_deliveries, route_cost, total_delivery_cost, rider_days]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [delivered, first_attempt_success]
+    team_lead: [delivered, on_time_delivery_rate, deliveries_per_rider]
+    manager: [on_time_delivery_rate, rto_rate, cost_per_shipment, first_attempt_success]
+    vp: [shipments, on_time_delivery_rate, cost_per_shipment, rto_rate]
+    founder: [shipments, cost_per_shipment, on_time_delivery_rate]
+    finance: [fuel_cost, cost_per_shipment, cod_pending]
+  # Riders and the hub lead are scoped to their hub; network, leadership and finance are
+  # company-wide.
+  principals:
+    frontline: {user: rider.andheri, roles: [rider], keys: [1]}
+    team_lead: {user: lead.whitefield, roles: [hub_lead], keys: [3]}
+    manager: {user: network.manager, roles: [network_manager]}
+    vp: {user: vp.ops, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {rider: frontline, hub_lead: team_lead, network_manager: manager, vp: vp, founder: founder,
+             finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [1, 2, 3, 4, 5, 6]
+  scope_dimension: hub
+  scope_key: hubs.hub_id
+  scope_table: [hubs, hub_id, name]
+  frequency_source: {default: shipments}
+  golden_breakdown: [hub, city, service_type, rider, pincode]
+  anomaly: [hub, shipments_drop]
+  documents:
+    policies:
+      - id: cash_handling_sop
+        title: Cash handling SOP
+        intro: Applies to every rider who collects cash on delivery.
+        heading: "§1 COD remittance"
+        metric: cod_pending
+        dimension: rider
+        comparator: lte
+        period: month
+        breach: 2
+        ask: COD remittance
+        rule: "COD pending remittance with a rider must not exceed {threshold} at the end of any month; cash above it is remitted within 24 hours."
+        sections:
+          - {heading: "§2 Cash bags", text: "Cash bags are sealed in front of the hub lead."}
+      - id: hub_sop
+        title: Hub SOP
+        heading: "§6 Damage cap"
+        metric: damaged_shipments
+        dimension: hub
+        comparator: lte
+        period: week
+        breach: 1
+        ask: the damage cap
+        rule: "A hub must not have more than {threshold} damaged shipments in any week."
+      - id: client_sla
+        title: Client SLA annexure
+        heading: "Annexure A On-time delivery"
+        metric: on_time_delivery_rate
+        dimension: service_type
+        comparator: gte
+        period: month
+        breach: 1
+        ask: the minimum on-time delivery rate
+        rule: "On-time delivery of a service type must be at least {threshold} each month."
+      - id: network_policy
+        title: Network policy
+        heading: "§3 RTO ceiling"
+        metric: rto_rate
+        dimension: pincode
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the RTO ceiling
+        rule: "The RTO rate of a pincode must not exceed {threshold} in any month; above it, the pincode goes to serviceability review."
+    targets:
+      - {metric: shipments, period: month, factor: 1.08}
+      - {metric: cost_per_shipment, period: quarter, factor: 0.95, comparator: lte}
+      - {metric: on_time_delivery_rate, period: fiscal_year, factor: 1.03}

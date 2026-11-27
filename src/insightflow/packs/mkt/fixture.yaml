@@ -1,0 +1,105 @@
+# Marketing fixture (XVI.MKT "Fixture specification"; FX-01..04), declarative engine.
+# campaign_days is a generator scaffold (one row per campaign per day; not a reference table):
+# ad_daily_stats rows are its children so the CTR spike can add rows for one channel.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 1, small: 1, medium: 1}   # no driver table: activity is daily per campaign
+  seasonality: {weekday: {5: 1.2, 6: 1.15}, month_end: 1.05, growth: 0.2,
+                festivals: {2025-10-20: 1.8, 2025-11-11: 1.5, 2026-08-15: 1.3}}
+  tables:
+    channels:
+      key: channel_id
+      columns: [channel_id, name]
+      rows:
+        - [1, Google Search]
+        - [2, Meta]
+        - [3, YouTube]
+        - [4, LinkedIn]
+        - [5, Email]
+    campaigns:
+      key: campaign_id
+      columns: [campaign_id, name, channel_id, audience]
+      rows:
+        - [1, Brand Search, 1, Young professionals]
+        - [2, Competitor Search, 1, SMB owners]
+        - [3, Festive Reels, 2, Students]
+        - [4, Lookalike Prospecting, 2, Young professionals]
+        - [5, Pre-roll Awareness, 3, Parents]
+        - [6, B2B Thought Leadership, 4, SMB owners]
+        - [7, Newsletter Nurture, 5, Parents]
+        - [8, Win-back Drip, 5, Students]
+    campaign_days:
+      key: campaign_day_id
+      daily: {for_each: campaigns}
+      columns:
+        campaign_id: {parent: campaign_id}
+        day: {event: true}
+    ad_daily_stats:
+      key: stat_id
+      parent: campaign_days
+      parent_time: day
+      per_parent: [1]
+      columns:
+        campaign_id: {parent: campaign_id}
+        stat_date: {parent: day}
+        creative_name: {choice: {Video A: 0.3, Carousel B: 0.25, Static C: 0.3, Story D: 0.15}}
+        geo: {choice: {Mumbai: 0.22, Delhi: 0.2, Bengaluru: 0.2, Pune: 0.12, Hyderabad: 0.14, Chennai: 0.12}}
+        impressions: {int: [800, 6000]}
+        click_rate: {float: [0.6, 3.2], round: 2}
+        clicks: {expr: "ROUND(impressions * click_rate / 100)"}
+        cpc_rate: {float: [3, 14], round: 2}
+        cost: {expr: "clicks * cpc_rate"}
+    web_sessions:
+      key: session_id
+      parent: ad_daily_stats
+      parent_time: stat_date
+      per_parent: [0, 0, 0, 1]
+      columns:
+        stat_id: {parent: stat_id}
+        clicked_on: {parent: stat_date}
+        started_at: {after: clicked_on, hours: [0, 11]}
+        device_type: {choice: {mobile: 0.74, desktop: 0.26}}
+    leads:
+      key: lead_id
+      parent: ad_daily_stats
+      parent_time: stat_date
+      per_parent: [0, 0, 0, 1, 1, 2]
+      columns:
+        stat_id: {parent: stat_id}
+        clicked_on: {parent: stat_date}
+        created_at: {after: clicked_on, hours: [0, 11]}
+        email: {format: "lead{i}@example.test"}
+        is_test: {flag: 0.004}
+    attribution:
+      key: attribution_id
+      parent: leads
+      parent_time: created_at
+      per_parent: [0, 0, 1]
+      columns:
+        lead_id: {parent: lead_id}
+        lead_at: {parent: created_at}
+        model: {choice: {last_touch: 0.5, linear: 0.5}}
+        revenue: {money: [8000, 45000]}
+        converted_at: {after: lead_at, days: [1, 30]}
+    email_sends:
+      key: send_id
+      daily: {for_each: campaigns, every_days: 7}
+      columns:
+        campaign_id: {parent: campaign_id}
+        sent_at: {event: true}
+        delivered: {int: [800, 5000]}
+        open_pct: {float: [12, 38], round: 1}
+        opens: {expr: "ROUND(delivered * open_pct / 100)"}
+        unsub_pct: {float: [0.1, 1.4], round: 2}
+        unsubscribes: {expr: "ROUND(delivered * unsub_pct / 100)"}
+  quality:
+    - {table: leads, loaded_at: loaded_at, from: created_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # A drop of 18-30% in spend concentrated in one campaign for one week (FX-02).
+    - {name: spend_drop, kind: drop, table: ad_daily_stats, column: campaign_id, member: 3,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: campaign, member: Festive Reels}}
+    # A spike in CTR driven by one channel (YouTube pre-roll with an unusually high click rate).
+    - {name: ctr_spike, kind: spike, table: ad_daily_stats, week: 2026-08-10, rate: 0.5,
+       set: {campaign_id: 5, click_rate: 14.0}, truth: {dimension: channel, member: YouTube}}

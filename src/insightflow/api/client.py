@@ -15,9 +15,9 @@ without row/column policy (deny by default).
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from insightflow.catalog.connectors.base import (
 from insightflow.catalog.discovery import discover
 from insightflow.catalog.store import ApprovalRecord, MetadataStore
 from insightflow.compile.compiler import CompileOptions, compile_dimension_values, compile_document
+from insightflow.confidence.calibration import Calibration
 from insightflow.config.loader import LoadedConfig, load_config, load_mapping
 from insightflow.config.schema import ConnectorConfig
 from insightflow.context.personas import PersonaResolution, resolve_persona
@@ -49,6 +50,8 @@ from insightflow.ir.document import IRDocument, parse_document
 from insightflow.normalize.normalizer import load_lexicon
 from insightflow.obs.logging import get_logger, operation
 from insightflow.policy.engine import PolicyEngine
+from insightflow.rag.service import DocumentService, SyncReport
+from insightflow.rag.store import DocumentStore
 from insightflow.semantic.lint import ResolvedModel
 from insightflow.semantic.loader import load_model_file, load_model_text
 from insightflow.semantic.model import Metric
@@ -87,6 +90,7 @@ class InsightFlow:
         self._connectors: dict[str, Connector] = {}
         self._models: dict[str, ResolvedModel] = {}
         self._service: AskService | None = None
+        self._docs: DocumentService | None = None
         self._cache: AnswerCache | None = None
         self._audit: AuditLog | None = None
         self._values: ValueIndex | None = None
@@ -169,6 +173,20 @@ class InsightFlow:
             cfg.runtime.admission_wait_s,
         )
         store = self._store
+        self._docs = None
+        if cfg.retrieval.enabled:
+            index = self._loaded.resolve_path(cfg.retrieval.index_path) / "documents.db"
+            self._docs = DocumentService(DocumentStore(index))
+        registry = None
+        if any(t.enabled for t in cfg.models.tiers.values()):
+            from insightflow.config import sizing
+            from insightflow.models.registry import build_registry
+
+            allowed = sizing.measure(bench_rows=100_000, bench_seconds=0.1).allowed_tiers
+            registry = build_registry(cfg.models, self._loaded.resolve_path, allowed)
+            for tier, why in registry.refused.items():
+                log.warning("models.tier_refused", extra={"event": "models.tier_refused",
+                                                          "tier": tier, "reason": why})  # fmt: skip
         self._service = AskService(
             config=self._loaded,
             policy=self._policy,
@@ -182,7 +200,12 @@ class InsightFlow:
             connector_for=self.connector,
             catalog_for=lambda ctx, sid: self.catalog(ctx, sid),
             approved_for=store.approved_metric_versions,
+            documents=self._docs,
+            models=registry,
         )
+        latest = store.latest_calibration("*")
+        if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active
+            self._service.calibration = Calibration.from_json(latest[1])
 
     def _audit_alias(self, change: dict[str, Any]) -> None:
         if self._audit is not None:
@@ -203,6 +226,9 @@ class InsightFlow:
             if self._cache is not None:
                 self._cache.close()
                 self._cache = None
+            if self._docs is not None:
+                self._docs.store.close()
+                self._docs = None
             self._close_connectors()
             if self._store is not None:
                 self._store.close()
@@ -477,15 +503,93 @@ class InsightFlow:
         *,
         source_id: str | None = None,
         now: datetime | None = None,
+        conversation_id: str | None = None,
     ) -> AskResponse:
-        """Answer a business question (U-01). Deny by default; every number from evidence."""
+        """Answer a business question (U-01). Deny by default; every number from evidence.
+
+        ``conversation_id`` (host-chosen) lets a later question refer to this one ("and last
+        month?", P34); state is per tenant, user and policy, in memory, and expires."""
         self._require_open()
         ctx = self._ctx(ctx)
         assert self._service is not None
-        resp = self._service.ask(question, ctx, source_id=self._default_source(source_id), now=now)
+        resp = self._service.ask(
+            question,
+            ctx,
+            source_id=self._default_source(source_id),
+            now=now,
+            conversation_id=conversation_id,
+        )
         if self._loaded.config.profile == "zero_cost" and resp.cost.paid_calls != 0:
             raise RuntimeStateError("paid call recorded under zero_cost", code="IF-ZC-PAID-CALL")
         return resp
+
+    def ask_stream(
+        self,
+        question: str,
+        ctx: UserContext,
+        *,
+        source_id: str | None = None,
+        now: datetime | None = None,
+        conversation_id: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream events: accepted, understanding, route, (clarification | plan),
+        query_started*, kpis, chart, narrative_delta*, claims_verified, done (IX.11)."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        yield from self._service.ask_stream(
+            question,
+            ctx,
+            source_id=self._default_source(source_id),
+            now=now,
+            conversation_id=conversation_id,
+        )
+
+    async def aask(
+        self,
+        question: str,
+        ctx: UserContext,
+        *,
+        source_id: str | None = None,
+        now: datetime | None = None,
+        conversation_id: str | None = None,
+    ) -> AskResponse:
+        """``await client.aask(...)`` for async hosts (§7); runs the pipeline in a worker thread."""
+        import asyncio
+
+        return await asyncio.to_thread(
+            self.ask,
+            question,
+            ctx,
+            source_id=source_id,
+            now=now,
+            conversation_id=conversation_id,
+        )
+
+    def execute_document(
+        self,
+        doc: IRDocument,
+        ctx: UserContext,
+        *,
+        source_id: str | None = None,
+        now: datetime | None = None,
+    ) -> AskResponse:
+        """Execute a validated IR document under ``ctx``'s policy, without the answer cache.
+
+        Used by the eval harness for reference results (EV-02): the same policy, compiler,
+        checks and claim verification as ``ask``, but no question understanding.
+        """
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return self._service.execute_document(
+            doc, ctx, source_id=self._default_source(source_id), now=now
+        )
+
+    def evidence(self, request_id: str) -> dict[str, Any] | None:
+        """Evidence bundle, claim reports, checks and confidence features of a recent answer."""
+        assert self._service is not None
+        return self._service.evidence_for(request_id)
 
     def explain(
         self, question: str, ctx: UserContext, *, now: datetime | None = None
@@ -592,6 +696,82 @@ class InsightFlow:
         assert self._vql is not None
         self._vql.approve(ctx.tenant_id, entry_id, ctx.user_id, self._model(ctx))
         self._audit_event(ctx, "vql.approve", "ok", {"entry_id": entry_id})
+
+    # -- documents (M14) --------------------------------------------------------------------
+
+    def _require_docs(self) -> DocumentService:
+        self._require_open()
+        if self._docs is None:
+            raise RuntimeStateError("document retrieval is disabled (retrieval.enabled: false)",
+                                    code="IF-DOC-DISABLED")  # fmt: skip
+        return self._docs
+
+    def ingest_documents(
+        self,
+        ctx: UserContext,
+        path: str | Path,
+        *,
+        remove_missing: bool = False,
+        today: date | None = None,
+        **metadata: Any,
+    ) -> SyncReport:
+        """Ingest a file or sync a directory into the document index (governance role).
+
+        Unchanged files are skipped by content hash; ``remove_missing`` drops documents whose
+        files are gone. Metadata comes from front matter or ``<file>.yaml`` sidecars.
+        """
+        docs = self._require_docs()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        p = Path(path)
+        if p.is_dir():
+            rep = docs.sync_directory(ctx.tenant_id, p, actor=ctx.user_id,
+                                      remove_missing=remove_missing, today=today)  # fmt: skip
+        else:
+            rep = SyncReport(
+                [docs.ingest_file(ctx.tenant_id, p, actor=ctx.user_id, today=today, **metadata)]
+            )
+        self._audit_event(ctx, "documents.ingest", "ok" if not rep.errors else "partial",
+                          {"added": rep.count("added"), "updated": rep.count("updated"),
+                           "unchanged": rep.count("unchanged"), "removed": rep.removed,
+                           "errors": len(rep.errors)})  # fmt: skip
+        return rep
+
+    def documents(self, ctx: UserContext) -> list[dict[str, Any]]:
+        """Document versions in the index (governance role)."""
+        docs = self._require_docs()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        return docs.store.documents(ctx.tenant_id)
+
+    def install_calibration(
+        self, ctx: UserContext, calibration: Calibration, *, source: str
+    ) -> str:
+        """Store a fitted confidence calibration and make it active (governance, ADR-028).
+
+        Bands become calibrated (high/medium/low) only for routes with enough support;
+        other routes stay uncalibrated and capped at medium.
+        """
+        self._require_open()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        assert self._store is not None
+        assert self._service is not None
+        version = calibration.version
+        self._store.save_calibration("*", version, ctx.user_id, source, calibration.to_json())
+        self._service.calibration = calibration
+        self._audit_event(
+            ctx,
+            "calibration.install",
+            "ok",
+            {
+                "version": version,
+                "source": source,
+                "support": calibration.support,
+                "ece": calibration.ece_by_route,
+            },
+        )
+        return version
 
     def _audit_event(
         self, ctx: UserContext, action: str, outcome: str, payload: dict[str, Any]

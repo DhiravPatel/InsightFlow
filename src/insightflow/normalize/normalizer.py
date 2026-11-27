@@ -240,6 +240,13 @@ _BASE_WORDS = frozenset(
     week weekly weeks went were what when where which while who whom
     whose why will wise with within without worst would wtd ya year
     yearly years yesterday ytd""".split()  # noqa: SIM905
+) | frozenset(
+    w
+    for line in (Path(__file__).parent / "dictionaries" / "english_common.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if not line.startswith("#")
+    for w in line.split()
 )
 
 
@@ -270,7 +277,9 @@ _TOKEN_RE = re.compile(r"₹|[\w]+(?:[.,/:-][\w]+)*|[^\s\w]", re.UNICODE)
 
 
 class Normalizer:
-    def __init__(self, lexicon: Lexicon, vocabulary: Iterable[str] = ()) -> None:
+    def __init__(
+        self, lexicon: Lexicon, vocabulary: Iterable[str] = (), protected: Iterable[str] = ()
+    ) -> None:
         self.lexicon = lexicon
         self._phrases = sorted(lexicon.replacements, key=lambda k: (-len(k.split()), -len(k)))
         self._repl_re = (
@@ -279,6 +288,9 @@ class Normalizer:
             else None
         )
         known = set(_BASE_WORDS) | set(lexicon.negations)
+        # Words of indexed member names ("Summer Savers") are real words, never typos; they
+        # are known but not correction targets.
+        known |= {w for term in protected for w in term.lower().split() if w.isalpha()}
         for k, v in lexicon.replacements.items():
             known |= set(k.split()) | set(v.split())
         targets: set[str] = set()  # IF-SYS-101-V05: correct only towards domain vocabulary

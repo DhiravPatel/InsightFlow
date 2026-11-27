@@ -1,0 +1,93 @@
+pack:
+  id: fin
+  version: 0.1.0
+  title: Finance and Accounting
+  spec: XVI.FIN
+  description: General ledger, P&L, receivables, payables, cash and budgets (double-entry).
+  # The eight listed reference tables plus journals (GL line headers) and budget_lines.
+  reference_tables: [gl_entries, accounts_chart, cost_centers, legal_entities, ar_invoices, ap_bills,
+                     bank_transactions, budgets, journals, budget_lines]
+  default_time_column: gl_entries.posting_date
+  timezone: Asia/Kolkata
+  locale: en-IN
+  template_metrics: [revenue, cogs, gross_profit, opex, ebitda, ebitda_margin, net_profit, budget_variance,
+                     dso, dpo, ar_balance, ap_balance, cash_balance, net_cash_flow, ar_over_90, expense_by_head]
+  helper_metrics: [budget_amount, posting_days]
+  unsupported_metrics: {}
+  persona_kpis:
+    frontline: [expense_by_head]
+    team_lead: [expense_by_head, budget_variance]
+    manager: [opex, budget_variance, ar_over_90]
+    vp: [revenue, gross_profit, opex, budget_variance]
+    founder: [revenue, ebitda, ebitda_margin, cash_balance, net_cash_flow]
+    finance: [revenue, net_profit, dso, ar_balance, ap_balance]
+  # Cost-centre staff are scoped to their cost centre; leadership and finance are company-wide.
+  principals:
+    frontline: {user: exec.marketing, roles: [cc_executive], keys: [Marketing]}
+    team_lead: {user: head.operations, roles: [cc_owner], keys: [Operations]}
+    manager: {user: fpa.manager, roles: [fpa_manager]}
+    vp: {user: vp.finance, roles: [vp]}
+    founder: {user: founder, roles: [founder]}
+    finance: {user: fin.controller, roles: [finance]}
+    analyst: {user: analyst.1, roles: [analyst]}
+  certifier: {user: governance, roles: [governance]}
+  role_map: {cc_executive: frontline, cc_owner: team_lead, fpa_manager: manager, vp: vp, founder: founder,
+             finance: finance, analyst: analyst, governance: analyst}
+  all_keys: [Sales, Marketing, Operations, Technology, Finance, Human Resources, Administration]
+  scope_dimension: cost_center
+  scope_key: cost_centers.name
+  scope_table: null
+  frequency_source: {default: gl_entries, customer: ar_invoices, vendor: ap_bills}
+  golden_breakdown: [legal_entity, cost_center, account_group, gl_account, customer, vendor]
+  anomaly: [legal_entity, revenue_drop]
+  documents:
+    policies:
+      - id: doa_policy
+        title: Delegation of authority policy
+        intro: Applies to every cost centre owner.
+        heading: "§1 Budget overrun approval"
+        metric: budget_variance
+        dimension: cost_center
+        comparator: lte
+        period: month
+        breach: 2
+        ask: budget overrun approval
+        rule: "Spending of a cost centre may exceed its budget by no more than {threshold} in any month; beyond it, the CFO must approve further spend."
+        sections:
+          - {heading: "§2 Capital expenditure", text: "Capital items above ten lakh need board approval."}
+      - id: credit_control_policy
+        title: Credit control policy
+        heading: "§4 90+ day receivable limit"
+        metric: ar_over_90
+        dimension: customer
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the 90+ day receivable limit
+        rule: "Receivables over 90 days from a single customer must not exceed {threshold} in any month; above it, new orders are put on credit hold."
+      - id: treasury_policy
+        title: Treasury policy
+        heading: "§2 DSO ceiling"
+        metric: dso
+        dimension: legal_entity
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the DSO ceiling
+        rule: "Days sales outstanding of a legal entity must not exceed {threshold} days in any month."
+      - id: travel_expense_policy
+        title: Travel and expense policy
+        heading: "§3 Monthly spend cap"
+        metric: expense_by_head
+        dimension: cost_center
+        comparator: lte
+        period: month
+        breach: 2
+        ask: the monthly spend cap
+        rule: "Expense amount of a cost centre must not exceed {threshold} per month."
+    targets:
+      - {metric: revenue, period: month, factor: 1.06}
+      - {metric: ebitda, period: quarter, factor: 1.05}
+      - {metric: ebitda_margin, period: fiscal_year, factor: 1.03}
+      - {metric: cash_balance, period: month, factor: 1.04}
+      - {metric: net_cash_flow, period: month, factor: 1.1}

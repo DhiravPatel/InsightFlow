@@ -3,7 +3,7 @@ UV      ?= uv
 RUN     := $(UV) run --frozen
 PY      := .venv/bin/python
 
-.PHONY: install lint types test test-offline eval licences doctor check
+.PHONY: install lint types test test-offline eval eval-baseline licences doctor check
 
 ## install: sync every extra except llama-cpp-python (sdist that needs a C++ toolchain; ADR-009)
 install:
@@ -26,10 +26,15 @@ test:
 test-offline:
 	scripts/run-offline.sh $(PY) -m pytest -q
 
-## eval: golden-corpus evaluation harness -- not implemented yet (docs/PLAN.md M13)
+## eval: golden corpus (RST + RTL packs) offline; fails on regressions vs the baseline (EV-05)
 eval:
-	@echo "eval: the evaluation harness does not exist yet (docs/PLAN.md milestone M13)." >&2
-	@exit 2
+	scripts/run-offline.sh $(PY) -m insightflow.cli.main eval run --out .insightflow/eval \
+		--baseline tests/golden/eval_baseline.json --waivers tests/golden/eval_waivers.txt
+
+## eval-baseline: refresh the committed baseline after an intended change (review the diff!)
+eval-baseline:
+	$(RUN) insightflow eval run --out .insightflow/eval
+	cp .insightflow/eval/outcomes.json tests/golden/eval_baseline.json
 
 ## licences: ZC-01 licence gate over uv.lock (needs `make install` so metadata is present)
 licences:
@@ -39,4 +44,4 @@ licences:
 doctor:
 	$(RUN) insightflow doctor --zero-cost
 
-check: lint test test-offline licences doctor
+check: lint test test-offline eval licences doctor

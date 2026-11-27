@@ -1,0 +1,213 @@
+# Customer Support pack (XVI.SUP) - semantic model template. Drafts until approved (IF-SYS-113-V03).
+# first_response_minutes and resolution_hours are MEDIAN cards: declared unsupported in pack.yaml.
+semantic_model: {id: pack_sup, version: 1}
+entities:
+  - {id: tickets, table: tickets, key: ticket_id, grain: one row per ticket}
+  - {id: ticket_events, table: ticket_events, key: event_id, grain: one row per ticket event}
+  - {id: agents, table: agents, key: agent_id}
+  - {id: teams, table: teams, key: team_id}
+  - {id: csat_responses, table: csat_responses, key: response_id}
+  - {id: conversations, table: conversations, key: conversation_id}
+  - {id: sla_policies, table: sla_policies, key: sla_id}
+joins:
+  - {id: tickets_agents, left: tickets.agent_id, right: agents.agent_id, cardinality: many_to_one, status: approved}
+  - {id: agents_teams, left: agents.team_id, right: teams.team_id, cardinality: many_to_one, status: approved}
+  - {id: events_tickets, left: ticket_events.ticket_id, right: tickets.ticket_id, cardinality: many_to_one, status: approved}
+  - {id: csat_tickets, left: csat_responses.ticket_id, right: tickets.ticket_id, cardinality: many_to_one, status: approved}
+  - {id: conversations_tickets, left: conversations.ticket_id, right: tickets.ticket_id, cardinality: many_to_one, status: approved}
+  - {id: tickets_sla, left: tickets.priority, right: sla_policies.priority, cardinality: many_to_one, status: approved}
+calendars:
+  - {id: fiscal_in, fiscal_year_start: "04-01", week_start: monday, timezone: Asia/Kolkata}
+metrics:
+  - id: tickets_created
+    label: Tickets created
+    synonyms: [new tickets, complaints, cases, tickets]
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+    persona_default: [frontline, team_lead, manager, vp, founder, finance]
+  - id: tickets_resolved
+    label: Tickets resolved
+    synonyms: [closed tickets, solved, tickets]
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["tickets.resolved_at IS NOT NULL", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.resolved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: backlog
+    label: Open backlog
+    synonyms: [pending tickets, open tickets, tickets, backlog]
+    owner: support_owner
+    type: count_distinct
+    entity: tickets
+    distinct_key: tickets.ticket_id
+    snapshot: {valid_from: tickets.created_at, valid_to: tickets.resolved_at}
+    filters: ["tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: sla_breached_tickets
+    label: Tickets breaching SLA
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["tickets.sla_breached = true", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: sla_due_tickets
+    label: Tickets with SLA due
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["sla_policies.priority IS NOT NULL", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: sla_breach_rate
+    label: SLA breach rate
+    synonyms: [SLA misses]
+    owner: support_owner
+    type: derived
+    expression: sla_breached_tickets / sla_due_tickets * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: csat_responses_count
+    label: CSAT responses
+    owner: support_owner
+    type: count
+    entity: csat_responses
+    filters: ["tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: csat_responses.responded_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: true
+  - id: satisfied_responses
+    label: Satisfied responses
+    owner: support_owner
+    type: count
+    entity: csat_responses
+    filters: ["csat_responses.satisfied = true", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: csat_responses.responded_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: csat
+    label: CSAT
+    synonyms: [customer satisfaction, happiness score]
+    owner: support_owner
+    type: derived
+    expression: satisfied_responses / csat_responses_count * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: fcr_tickets
+    label: Tickets resolved on first contact
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["tickets.resolved_at IS NOT NULL", "tickets.reopened = false", "tickets.agent_touches = 1",
+              "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.resolved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: up_good
+    additive: true
+  - id: fcr_rate
+    label: First contact resolution
+    synonyms: [FCR]
+    owner: support_owner
+    type: derived
+    expression: fcr_tickets / tickets_resolved * 100
+    unit: percent
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: reopened_tickets
+    label: Reopened tickets
+    owner: support_owner
+    type: count
+    entity: tickets
+    filters: ["tickets.reopened = true", "tickets.resolved_at IS NOT NULL", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.resolved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+  - id: reopen_rate
+    label: Reopen rate
+    synonyms: [reopened tickets %]
+    owner: support_owner
+    type: derived
+    expression: reopened_tickets / tickets_resolved * 100
+    unit: percent
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100}
+  - id: active_agents
+    label: Agents who resolved tickets
+    owner: support_owner
+    type: count_distinct
+    entity: tickets
+    distinct_key: tickets.agent_id
+    filters: ["tickets.resolved_at IS NOT NULL", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: tickets.resolved_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: neutral
+    additive: false
+  - id: tickets_per_agent
+    label: Tickets resolved per agent
+    synonyms: [productivity]
+    owner: support_owner
+    type: ratio
+    numerator: tickets_resolved
+    denominator: active_agents
+    unit: count
+    direction: up_good
+    additive: false
+    plausible_range: {min: 0}
+  - id: escalations
+    label: Escalations
+    synonyms: [escalated tickets]
+    owner: support_owner
+    type: count
+    entity: ticket_events
+    filters: ["ticket_events.event_type = 'escalated'", "tickets.is_spam = false", "tickets.is_duplicate = false"]
+    time: {column: ticket_events.event_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: count
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+dimensions:
+  - {id: agent, label: Agent, column: agents.name, key: agents.agent_id, synonyms: [executive, support rep], indexable: true, high_cardinality: true}
+  - {id: support_team, label: Support team, column: teams.name, key: teams.team_id, synonyms: [queue, pod, team], indexable: true, org_binding: support_team}
+  - {id: channel, label: Channel, column: tickets.channel, synonyms: [email/chat/phone/WhatsApp, contact channel], indexable: true}
+  - {id: priority, label: Priority, column: tickets.priority, synonyms: [P1/P2, severity], indexable: true}
+  - {id: issue_type, label: Issue type, column: tickets.issue_type, synonyms: [category, reason, topic], indexable: true}
+ambiguous_terms: [tickets]

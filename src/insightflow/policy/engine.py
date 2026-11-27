@@ -60,12 +60,21 @@ class PolicyDecision:
     fingerprint: str
     deny_as_not_found: bool = True
     reasons: tuple[str, ...] = field(default_factory=tuple)
+    #: Readable document collections (IX.8.3).
+    collections: frozenset[str] = frozenset()
+    #: Org units whose documents the principal may read: its scope plus their ancestors
+    #: (company-wide SOPs reach store staff). ``None`` = unscoped.
+    doc_units: frozenset[str] | None = None
+    #: Physical tables readable by constrained text-to-SQL (IX.8.2).
+    tables: frozenset[str] = frozenset()
 
     @property
     def sees_anything(self) -> bool:
         """R1 / IF-SYS-099-V03: false when no metric is visible or the row scope is empty."""
-        if not self.metrics:
+        if not self.metrics and not self.collections:
             return False
+        if not self.metrics:
+            return True  # documents only
         return self.unscoped or all(f.values for f in self.row_filters)
 
     def deny(self, internal: str) -> PolicyDeniedError:
@@ -148,9 +157,19 @@ class PolicyEngine:
             granted = all_dims if "*" in g.dimensions else (set(g.dimensions) & all_dims)
             dims |= granted - set(g.exclude_dimensions)
         unscoped = any(g.row_scope == "all" for g in grants)
+        collections: set[str] = set()
+        tables: set[str] = set()
+        for g in grants:
+            collections |= {"*"} if "*" in g.collections else set(g.collections)
+            tables |= {"*"} if "*" in g.tables else set(g.tables)
         filters: tuple[RowFilter, ...] = ()
+        doc_units: frozenset[str] | None = None
         if not unscoped:
             scope = self.hierarchy.scope_for(ctx.user_id, now=now, extra_units=ctx.org_unit_ids)
+            reach = set(scope.units)
+            for u in scope.units:
+                reach |= self.hierarchy.ancestors(u)
+            doc_units = frozenset(reach)
             filters = tuple(
                 RowFilter(
                     b.dimension, tuple(sorted(scope.keys.get(b.dimension, frozenset()), key=str))
@@ -173,6 +192,9 @@ class PolicyEngine:
             "unscoped": unscoped,
             "filters": [[f.dimension, [str(v) for v in f.values]] for f in filters],
             "sql": any(g.can_view_sql for g in grants),
+            "collections": sorted(collections),
+            "doc_units": None if doc_units is None else sorted(doc_units),
+            "tables": sorted(tables),
         }
         fp = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
         return PolicyDecision(
@@ -187,4 +209,7 @@ class PolicyEngine:
             row_filters=filters,
             fingerprint=fp,
             deny_as_not_found=self.policy.deny_as_not_found,
+            collections=frozenset(collections),
+            doc_units=doc_units,
+            tables=frozenset(tables),
         )

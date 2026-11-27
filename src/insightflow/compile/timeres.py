@@ -81,7 +81,7 @@ def resolve_range(
             return f"current {label_unit}"
         if offset == -1:
             return f"previous {label_unit}"
-        return f"{label_unit} {-offset} {label_unit}s ago"
+        return f"{-offset} {label_unit}s ago"
 
     if rng.to_date:
         elapsed = local_now - current

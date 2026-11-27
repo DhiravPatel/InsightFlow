@@ -1,0 +1,137 @@
+# Inventory and supply chain fixture (XVI.INV "Fixture specification"; FX-01..04), declarative
+# engine. stock_snapshots is a weekly snapshot table (one row per warehouse x SKU per snapshot
+# date); each row is valid until the next weekly snapshot (next_snapshot_at), so point-in-time
+# metrics read the latest snapshot before the as-of instant.
+# The stock-out spike (one SKU out of stock in every warehouse in the week of 2026-08-10) is
+# written into the snapshot qty expression: the engine's `spike` anomaly only adds child rows.
+fixture:
+  start: 2025-04-01
+  end: 2026-10-15 12:00
+  events: {tiny: 2600, small: 260000, medium: 2600000}   # stock movements
+  seasonality:
+    weekday: {6: 0.4}
+    month_end: 1.12
+    growth: 0.1
+    festivals: {2025-10-17: 1.7, 2025-10-18: 1.6, 2026-03-02: 1.3}
+  tables:
+    warehouses:
+      key: warehouse_id
+      columns: [warehouse_id, name, city]
+      rows:
+        - [1, Bhiwandi, Mumbai]
+        - [2, Hoskote, Bengaluru]
+        - [3, Gurugram, Delhi NCR]
+        - [4, Chennai, Chennai]
+    suppliers:
+      key: supplier_id
+      columns: [supplier_id, name, city]
+      rows:
+        - [1, Shree Agro Foods, Indore]
+        - [2, Nandini Dairy Supplies, Bengaluru]
+        - [3, Ganga Beverages, Kanpur]
+        - [4, Kaveri Personal Care, Mysuru]
+        - [5, Sahyadri Packaged Foods, Pune]
+        - [6, Bharat Packaging Co, Ahmedabad]
+    skus:
+      key: sku_id
+      columns: [sku_id, sku_name, category, abc_class, unit_cost, supplier_id]
+      rows:
+        - [1, Basmati Rice 5kg, Staples, Tier A, 520, 1]
+        - [2, Toor Dal 1kg, Staples, Tier A, 138, 1]
+        - [3, Sunflower Oil 1L, Staples, Tier A, 145, 1]
+        - [4, Wheat Atta 10kg, Staples, Tier B, 410, 1]
+        - [5, Full Cream Milk 1L, Dairy, Tier A, 62, 2]
+        - [6, Paneer 200g, Dairy, Tier B, 85, 2]
+        - [7, Curd 400g, Dairy, Tier B, 40, 2]
+        - [8, Butter 100g, Dairy, Tier C, 52, 2]
+        - [9, Mango Juice 1L, Beverages, Tier B, 95, 3]
+        - [10, Masala Chai 250g, Beverages, Tier A, 165, 3]
+        - [11, Instant Coffee 100g, Beverages, Tier C, 290, 3]
+        - [12, Herbal Shampoo 200ml, Personal Care, Tier B, 175, 4]
+        - [13, Neem Soap 4pk, Personal Care, Tier C, 120, 4]
+        - [14, Toothpaste 150g, Personal Care, Tier B, 88, 4]
+        - [15, Instant Noodles 12pk, Packaged Foods, Tier A, 156, 5]
+        - [16, Salted Chips 150g, Packaged Foods, Tier C, 38, 5]
+        - [17, Breakfast Oats 1kg, Packaged Foods, Tier C, 210, 5]
+        - [18, Ready Poha 500g, Packaged Foods, Tier C, 64, 5]
+    stock_locations:
+      key: location_id
+      count: 72
+      columns:
+        warehouse_id: {expr: "CAST((location_id - 1) % 4 + 1 AS INT)"}
+        sku_id: {expr: "CAST((location_id - 1 - (location_id - 1) % 4) / 4 + 1 AS INT)"}
+    stock_snapshots:
+      key: snapshot_id
+      daily: {for_each: stock_locations, every_days: 7}
+      columns:
+        location_id: {parent: location_id}
+        warehouse_id: {parent: warehouse_id}
+        sku_id: {parent: sku_id}
+        snapshot_date: {event: true}
+        next_snapshot_at: {after: snapshot_date, days: [7, 7]}
+        base_qty: {int: [15, 420]}
+        oos: {flag: 0.05}
+        qty: {expr: "CASE WHEN oos OR (sku_id = 7 AND snapshot_date >= '2026-08-10' AND snapshot_date < '2026-08-17') THEN 0 ELSE base_qty END"}
+        unit_cost: {lookup: skus.unit_cost, by: sku_id}
+        stock_value: {expr: "qty * unit_cost"}
+        has_demand: {flag: 0.9}
+        days_since_move: {choice: {3: 0.38, 21: 0.25, 75: 0.18, 190: 0.11, 320: 0.08}}
+    stock_movements:
+      key: movement_id
+      driver: true
+      hours: [6, 22]
+      columns:
+        warehouse_id: {ref: warehouses}
+        sku_id: {ref: skus, skew: 0.4}
+        moved_at: {event: true}
+        movement_type: {choice: {dispatch: 0.58, receipt: 0.2, transfer: 0.1, wastage: 0.07, adjustment: 0.05}}
+        qty: {int: [1, 60]}
+        short_qty: {choice: {0: 0.82, 1: 0.08, 3: 0.06, 8: 0.04}, null_unless: {movement_type: [dispatch]}}
+        qty_ordered: {expr: "qty + short_qty", null_unless: {movement_type: [dispatch]}}
+        unit_cost: {lookup: skus.unit_cost, by: sku_id}
+        movement_value: {expr: "qty * unit_cost"}
+        is_test: {flag: 0.003}
+    purchase_orders:
+      key: po_id
+      daily: {for_each: suppliers, probability: 0.16}
+      columns:
+        supplier_id: {parent: supplier_id}
+        warehouse_id: {ref: warehouses}
+        po_number: {format: "PO-{i}"}
+        po_date: {event: true}
+        status: {choice: {received: 0.82, open: 0.1, cancelled: 0.08}}
+        is_test: {flag: 0.004}
+    po_lines:
+      key: po_line_id
+      parent: purchase_orders
+      parent_time: po_date
+      per_parent: [1, 2, 2, 3, 4]
+      columns:
+        po_id: {parent: po_id}
+        po_status: {parent: status}
+        po_date: {parent: po_date}
+        sku_id: {ref: skus}
+        qty: {int: [20, 300]}
+        price: {lookup: skus.unit_cost, by: sku_id}
+        due_date: {after: po_date, days: [7, 14]}
+        received_at: {after: po_date, days: [3, 13], null_unless: {po_status: [received]}}
+        short_qty: {choice: {0: 0.84, 5: 0.1, 15: 0.06}}
+        qty_received: {expr: "CASE WHEN received_at IS NULL THEN 0 ELSE qty - short_qty END"}
+    goods_receipts:
+      key: goods_receipt_id
+      parent: po_lines
+      parent_time: received_at
+      parent_where: {po_status: [received]}
+      per_parent: [1]
+      columns:
+        po_line_id: {parent: po_line_id}
+        received_at: {parent: received_at}
+        grn_number: {format: "GRN-{i}"}
+  quality:
+    - {table: stock_movements, loaded_at: loaded_at, from: moved_at, late_rate: 0.002,
+       duplicate_flag: is_duplicate, duplicate_rate: 0.001}
+  anomalies:
+    # One drop of 18-30% in stock on hand concentrated in one warehouse for one week (FX-02):
+    # that week's snapshot rows of the warehouse are partly missing.
+    - {name: stock_drop, kind: drop, table: stock_snapshots, column: warehouse_id, member: 2,
+       week: 2026-09-14, pct: [0.18, 0.30], truth: {dimension: warehouse, member: Hoskote}}

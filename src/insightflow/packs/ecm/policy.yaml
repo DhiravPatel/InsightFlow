@@ -1,0 +1,27 @@
+# Eval policy for the e-commerce pack fixture (Part X shapes). Not a production policy.
+policy:
+  version: 1
+  grants:
+    - {roles: [fulfilment_associate, fulfilment_lead], metrics: ["*"], dimensions: ["*"], collections: ["*"],
+       exclude_dimensions: [customer_name]}
+    - {roles: [ecommerce_manager, vp, founder, finance, analyst], metrics: ["*"], dimensions: ["*"],
+       collections: ["*"], exclude_dimensions: [customer_name], row_scope: all}
+    - {roles: [governance], metrics: ["*"], dimensions: ["*"], collections: ["*"], row_scope: all}
+  org:
+    unit_types: [company, region, state]
+    scoping_roles: [manager]
+    bindings: [{unit_type: state, dimension: state}]
+    units:
+      - {id: company, type: company, name: Company}
+      - {id: west, parent: company, type: region, name: West}
+      - {id: south, parent: company, type: region, name: South}
+      - {id: north, parent: company, type: region, name: North}
+      - {id: st_mh, parent: west, type: state, name: Maharashtra, keys: {state: [Maharashtra]}}
+      - {id: st_gj, parent: west, type: state, name: Gujarat, keys: {state: [Gujarat]}}
+      - {id: st_ka, parent: south, type: state, name: Karnataka, keys: {state: [Karnataka]}}
+      - {id: st_tn, parent: south, type: state, name: Tamil Nadu, keys: {state: [Tamil Nadu]}}
+      - {id: st_dl, parent: north, type: state, name: Delhi, keys: {state: [Delhi]}}
+      - {id: st_up, parent: north, type: state, name: Uttar Pradesh, keys: {state: [Uttar Pradesh]}}
+    memberships:
+      - {user: fl.mumbai, unit: st_mh, role: member}
+      - {user: tl.bengaluru, unit: st_ka, role: member}

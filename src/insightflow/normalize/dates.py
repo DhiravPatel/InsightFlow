@@ -69,7 +69,15 @@ def _rel(
 
 _SIMPLE: list[tuple[str, tuple[str, int, bool]]] = [
     (r"day before yesterday|parso", ("day", -2, False)),
+    (
+        r"same quarter last year|last year'?s same quarter|same quarter of last year",
+        ("quarter", -4, False),
+    ),
+    (r"same month last year|same month of last year", ("month", -12, False)),
+    (r"month before last|the month before last|previous to last month", ("month", -2, False)),
     (r"today|aaj", ("day", 0, False)),
+    # "now" for point-in-time values: today's window, read as of now (capped at now).
+    (r"right now|as of now|as on date|currently|abhi(?! tak)|now", ("day", 0, False)),
     (r"yesterday|kal", ("day", -1, False)),
     (r"this week|is hafte|is week|current week", ("week", 0, False)),
     (r"last week|previous week|pichle hafte|pichhle hafte", ("week", -1, False)),
@@ -108,6 +116,11 @@ _MONTH_RE = re.compile(
     + r")(?:\s+(\d{4}))?(?![a-z])"
 )
 _FY_LABEL = re.compile(r"(?<![a-z0-9])fy\s?(\d{4})(?:\s?[-/]\s?(\d{2,4}))?(?![0-9])")
+_QUARTER_LABEL = re.compile(r"(?<![a-z0-9])q([1-4])\s*(?:of\s+)?(\d{4})(?![0-9])")
+_YEAR = re.compile(
+    r"(?<![a-z0-9/.-])(?:(?:in|for|during|of|year|saal)\s+(?P<a>(?:19|20)\d{2})"
+    r"|(?P<b>(?:19|20)\d{2})\s+(?:mein|me|ka|ki|ke))(?![0-9/.-])"
+)
 
 
 def _parse_date(text: str, ctx: TimeContext, notes: list[str]) -> date | None:
@@ -205,6 +218,24 @@ def find_times(text: str, ctx: TimeContext) -> list[TimeMatch]:
         end = date(year + (month == 12), month % 12 + 1, 1)
         notes = [] if m.group(2) else [f"'{name}' read as {calendar.month_name[month]} {year}"]
         add(m.start(), m.end(), AbsoluteRange(start=start, end=end, phrase=m.group(0)), notes)
+    for m in _QUARTER_LABEL.finditer(text):
+        q, y = int(m.group(1)), int(m.group(2))
+        start = date(y, 3 * q - 2, 1)
+        end = date(y + (q == 4), (3 * q) % 12 + 1, 1)
+        add(
+            m.start(),
+            m.end(),
+            AbsoluteRange(start=start, end=end, phrase=m.group(0)),
+            [f"'{m.group(0)}' read as calendar quarter {q} of {y}"],
+        )
+    for m in _YEAR.finditer(text):
+        y = int(m.group("a") or m.group("b"))
+        add(
+            m.start(),
+            m.end(),
+            AbsoluteRange(start=date(y, 1, 1), end=date(y + 1, 1, 1), phrase=m.group(0)),
+            [f"'{m.group(0)}' read as calendar year {y}"],
+        )
     return sorted(found, key=lambda t: t.start)
 
 
