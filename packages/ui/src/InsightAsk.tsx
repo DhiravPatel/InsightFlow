@@ -242,6 +242,38 @@ function HowDialog(props: { how: HowCalculated | null; sql: AskResponse["sql"]; 
   );
 }
 
+function ExportButton(props: { requestId: string; transport: Transport; m: Messages; announce: (s: string) => void }): ReactNode {
+  const { m, transport } = props;
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (!transport.exportData) return;
+    setBusy(true);
+    try {
+      const file = await transport.exportData(props.requestId, "csv");
+      const url = URL.createObjectURL(file.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.filename;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      props.announce(m.exportDone);
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "";
+      props.announce(code === "IF-AUTH-EXPORT" ? m.exportDenied : m.errorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="if-button if-button-quiet" aria-busy={busy} disabled={busy} onClick={() => void run()}>
+      {m.exportData}
+    </button>
+  );
+}
+
 function Feedback(props: { requestId: string; transport: Transport; m: Messages; announce: (s: string) => void }): ReactNode {
   const { m } = props;
   const [rating, setRating] = useState<"up" | "down" | null>(null);
@@ -450,6 +482,9 @@ function Answer(props: {
             <button ref={howButton} type="button" className="if-button if-button-quiet" aria-haspopup="dialog" onClick={() => void openHow()}>
               {m.howCalculated}
             </button>
+          )}
+          {answered && props.transport.exportData && r.actions.some((a) => a.type === "export") && (
+            <ExportButton requestId={r.request_id} transport={props.transport} m={m} announce={props.announce} />
           )}
           <Feedback requestId={r.request_id} transport={props.transport} m={m} announce={props.announce} />
         </div>

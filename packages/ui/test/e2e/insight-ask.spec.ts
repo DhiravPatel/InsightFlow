@@ -178,6 +178,29 @@ for (const [kind, url] of PAGES) {
       expect(fb.body).toEqual({ rating: "down", reason: "wrong_period", comment: "I meant this month" });
     });
 
+    test("export: offered only with the export action, downloads the server's watermarked file", async ({ page }) => {
+      await page.goto(url);
+      await ask(page, "net sales by outlet last month");
+      await expect(page.getByRole("article", { name: "Answer" }).locator(".if-answer-text")).not.toBeEmpty();
+      await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0); // no export action
+      await ask(page, "exportable breakdown");
+      const button = page.getByRole("button", { name: "Export CSV" });
+      await expect(button).toBeVisible();
+      await axe(page);
+      const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
+      expect(download.suggestedFilename()).toMatch(/^insightflow-eeeeeeee-test\.csv$/);
+      const path = await download.path();
+      const text = (await import("node:fs")).readFileSync(path!, "utf8");
+      expect(text).toContain("# exported_by: mgr.south");
+      await expect(page.getByRole("status")).toHaveText("The export was downloaded. It is watermarked with your name.");
+      const exp = (await calls(page)).find((c) => c.path.includes("/export"))!;
+      expect(exp.method).toBe("GET");
+      expect(exp.path).toMatch(/\/answers\/e{31}1\/export\?format=csv$/);
+      await ask(page, "export refused");
+      await page.getByRole("button", { name: "Export CSV" }).click();
+      await expect(page.getByRole("status")).toHaveText("You are not allowed to export this data.");
+    });
+
     test("document answer shows its sources", async ({ page }) => {
       await page.goto(url);
       await ask(page, "How often should the cash drawer be counted?");

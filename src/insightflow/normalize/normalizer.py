@@ -43,12 +43,35 @@ class Lexicon:
     conflicts: tuple[str, ...] = ()
 
 
+_DICT_KEYS = {"version", "description", "replacements", "negations", "devanagari"}
+
+
 def _read(source: str | Path | dict[str, Any]) -> dict[str, Any]:
+    """Load and validate one dictionary (EX-04: plain YAML, closed shape, string values)."""
     if isinstance(source, dict):
-        return source
-    doc = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+        doc: Any = source
+        name = "inline dictionary"
+    else:
+        name = Path(source).name
+        try:
+            doc = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            raise LexiconError(f"dictionary {name} cannot be read: {type(exc).__name__}") from None
     if not isinstance(doc, dict):
-        raise LexiconError(f"dictionary {source} must be a mapping")
+        raise LexiconError(f"dictionary {name} must be a mapping")
+    unknown = set(doc) - _DICT_KEYS
+    if unknown:
+        raise LexiconError(f"dictionary {name}: unknown keys {sorted(unknown)}")
+    for key in ("replacements", "devanagari"):
+        m = doc.get(key) or {}
+        if not isinstance(m, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) and len(k) <= 80 and len(v) <= 80
+            for k, v in m.items()
+        ):
+            raise LexiconError(f"dictionary {name}: {key} must map short strings to strings")
+    negs = doc.get("negations") or []
+    if not isinstance(negs, list) or not all(isinstance(n, str) for n in negs):
+        raise LexiconError(f"dictionary {name}: negations must be a list of strings")
     return doc
 
 

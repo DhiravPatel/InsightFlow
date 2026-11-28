@@ -14,7 +14,7 @@ LAYER = {
     "compile": 4, "execute": 4, "cache": 4, "audit": 4,
     "verify": 5, "evidence": 5, "claims": 5, "confidence": 5,
     "router": 6, "rag": 6, "agent": 6, "models": 6,
-    "charts": 7, "narrative": 7,
+    "charts": 7, "narrative": 7, "plugins": 7,
     "api": 8, "cli": 8, "integrations": 8, "eval": 8, "packs": 8, "jobs": 8, "improve": 8, "browser": 8,
 }  # fmt: skip
 

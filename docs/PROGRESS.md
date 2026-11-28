@@ -1,6 +1,112 @@
 # Progress
 
-## Current state: Phase 11 (M21, security and operations gaps) complete, awaiting review. Nothing committed: the user commits.
+## Current state: Phase 12 (M22, plugin system and extension points) complete, awaiting review. Nothing committed: the user commits.
+
+Date: 2026-11-28. Same host. This phase follows the next step proposed after M21:
+- IF-SYS-008 and EX-01..EX-04;
+- the `<InsightAsk>` export button.
+
+The response schema and IR schema are **unchanged**; no OpenAPI change, no new dependencies.
+New:
+- **Config:** `plugins.modules`, `plugins.allow_side_effects` (rejected under zero cost,
+  ZC-R10).
+- **Attestation:** gains a `plugins` list.
+- **UI:** messages `exportData`, `exportDone`, `exportDenied` (en, hi); `Transport.exportData`
+  (optional).
+
+### What Phase 12 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Registry (IF-SYS-008) | `plugins/`, `client.plugins`, `config.plugins` | Code or config-module registration; modules imported once; load failure stops `open()`; `describe()`; listed in `doctor --zero-cost`. |
+| Tools and templates (EX-01) | `agent/extensions.py`, `Tools.call`, `runner.select_template` | See "Tools and templates" below. |
+| Loaders (EX-02) | `rag/extensions.py`, `DocumentService.add_loader` | Per-suffix loader + ACL mapper; loader-declared collection enforced; ACL validated; per-file errors; bounded output. |
+| Charts (EX-03) | `charts/extensions.py`, `AskService._charts` | Matcher + builder + describe; accessibility rules checked on every spec; alt text claim-checked; failures dropped, built-ins kept. |
+| Dictionaries (EX-04) | `normalize/normalizer.py` | Closed-shape YAML validation; end to end through `normalizer.tenant_dictionaries`. |
+| Export button | `packages/ui/src/{InsightAsk.tsx,transport.ts,i18n.ts}` | Shown only with the `export` action; server-built file downloaded; refusal announced. |
+
+**Tools and templates:**
+- **Validation:** closed JSON Schema args and a result schema.
+- **Policy:** role and metric annotations checked per call against current grants.
+- **Side effects:** `read_only` only under zero cost.
+- **Data and bounds:** governed `metric_query` only, with timeout, size cap, budget and
+  trace.
+- **Templates:** tried after the built-ins, for agent-routed questions.
+
+### Measured results (this machine, 2026-11-28)
+
+| Check | Result |
+|---|---|
+| Python suite `make test-offline` | **1322 passed**, 0 failed, in 12.4 min (sandbox-exec) |
+| Plugin tests (`tests/integration/test_plugins.py`) | **12 passed.** See "Plugin tests" below. |
+| UI export (Playwright, offline) | **2 passed** (React and Web Component). See "UI export" below. |
+| Gates | `make lint` (ruff, format, `mypy --strict` 173 files) clean; `make contract-check` OK (no contract change); `make licences` 92 allowed; `make ts-licences` 136, 0 not allowed; `make doctor` zero-cost PASS; `make ts-test-offline` SDK 162, UI **31** (29 + 2 export), Studio 4, browser 6; `make eval` unchanged, EV-05 no regressions (ACC-T01 93.4%, T09 95.1%, T12 0) |
+
+**Plugin tests:**
+- **Template and tool, end to end:** a plugin template and tool answer an L8 question under
+  policy. The manager sees only their 2 outlets and the VP all 5. The trace records
+  `plugin:top_outlet`, and no sentence was removed by the claim checker.
+- **Policy annotations:** denied for a missing role or metric.
+- **Call failures:** bad arguments, extra keys, timeout (0.2 s), oversize result, crash and
+  non-object result each give a stable error code; the budget is enforced.
+- **Registration:** reserved, invalid or duplicate names, open schemas and bad schemas are
+  refused. `writes` tools are refused under zero cost and accepted only under
+  extended + allow-list. ZC-R10 fires.
+- **Loaders:** the loader + ACL mapper path indexes a ticket file in its declared collection
+  even though the file says `policy`. The manager gets a cited answer; staff do not see it.
+  A broken file is one error. A bad ACL mapper output is refused.
+- **Charts:** the accessible plugin chart is shipped first with verified alt text.
+  Evaluative-title, off-palette, untraceable-number and crashing charts are dropped; the
+  built-in S3 chart is kept. Each accessibility rule fails its negative case.
+- **Config modules:** a module loads once (also after `reload`); one without `register` and a
+  missing one each fail `open` with `IF-PLUGIN-LOAD`; an invalid module name is refused.
+- **Dictionary:** a slang dictionary answers "galla last month" with the same rows as "net
+  sales last month". Four malformed dictionaries are refused.
+- **Attestation:** lists the plugin modules.
+
+**UI export:** no button without the action. With it, the download has the server's filename
+and watermark, a GET to `/answers/<id>/export?format=csv`, axe 0 violations, and a refusal
+announced in the live region.
+
+### Defects found while building this phase (all fixed, with tests)
+
+- **A loaded file could choose its own collection.** As first written, a loaded file's
+  metadata could move a document into another collection, such as `policy`, that other
+  roles may be granted. The loader-declared collection is now forced.
+
+### Honesty notes
+
+- **In-process, not sandboxed.** Plugins run in-process. InsightFlow controls what it hands
+  them (no connector, store or policy engine; governed queries only), but a module's own
+  code could import anything at load time. The attestation lists modules for review rather
+  than claiming to verify them.
+- **Timed-out handlers keep running.** A timed-out tool handler keeps running on a small
+  thread pool (Python cannot kill threads); its result is discarded.
+- **Narrow reach for plugin templates.** They run only for questions the router already
+  sends to the agent.
+- **No full schema validation at run time.** Plugin chart specs are not validated against
+  the full Vega-Lite JSON Schema at run time (structural and accessibility checks only).
+
+### Known failures
+
+None.
+
+### Decisions awaiting sign-off
+
+- **ADR-055 item 2:** tool boundary.
+- **ADR-055 item 3:** template reach.
+- **ADR-055 item 5:** no new collection names without an IR change.
+
+### Next step
+
+The extension points named in the spec are covered. What remains is mostly the
+v1 R01–R25 generic-control evidence, plus 40 `pending` rows. Most of those are other
+connectors and capabilities the spec defers:
+- warehouse connectors;
+- the embedding and vector index (ADR-031);
+- multi-agent coordination.
+
+## Phase 11 (complete): M21, security and operations gaps
 
 Date: 2026-11-28. Same host. Scope chosen by the user after the Part XXI roadmap ended:
 - IF-SYS-097, the security verification sweep;

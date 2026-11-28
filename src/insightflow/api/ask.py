@@ -43,6 +43,8 @@ from insightflow.catalog.connectors.base import CatalogSnapshot, Connector
 from insightflow.charts.alttext import alt_text
 from insightflow.charts.compiler import ChartContext
 from insightflow.charts.compiler import build as build_charts
+from insightflow.charts.extensions import build_plugin_charts
+from insightflow.claims.checker import FALLBACK as CLAIM_FALLBACK
 from insightflow.claims.checker import check as check_claims
 from insightflow.claims.checker import split_sentences
 from insightflow.compile.compiler import CompileOptions, compile_metric_query
@@ -83,6 +85,7 @@ from insightflow.normalize.normalizer import Lexicon, NormalizedQuestion, Normal
 from insightflow.obs.alerts import AlertSink
 from insightflow.obs.logging import get_logger
 from insightflow.obs.metrics import Registry
+from insightflow.plugins import PluginRegistry
 from insightflow.policy.differencing import DifferencingMonitor, Observation, hidden_counts
 from insightflow.policy.engine import (
     GENERIC_DENIAL,
@@ -182,6 +185,7 @@ class AskService:
         metrics: Registry | None = None,
         alerts: AlertSink | None = None,
         differencing: DifferencingMonitor | None = None,
+        plugins: PluginRegistry | None = None,
     ) -> None:
         self.config = config
         self.policy = policy
@@ -204,6 +208,7 @@ class AskService:
         self.metrics = metrics
         self.alerts = alerts
         self.differencing = differencing
+        self.plugins = plugins
         self.conversations = ConversationStore()
 
     # -- planning ---------------------------------------------------------------------
@@ -1413,6 +1418,25 @@ class AskService:
             checked = check_claims(alt, bundle, known_entities=known)
             vis["alt_text"] = checked.text  # CHF-07: alt text uses verified numbers only
             out.append(vis)
+        if self.plugins is not None and self.plugins.charts:  # EX-03
+            lead: list[dict[str, Any]] = []
+            trail: list[dict[str, Any]] = []
+            for spec, vis, alt in build_plugin_charts(self.plugins.charts, root, ctx):
+                checked = check_claims(alt, bundle, known_entities=known)
+                if (
+                    not checked.text.strip()
+                    or checked.text == CLAIM_FALLBACK
+                    or checked.removed_sentences
+                ):
+                    log.warning(  # an untraceable number in alt text: the chart is not shipped
+                        "chart.plugin_rejected",
+                        extra={"event": "chart.plugin_rejected", "chart": spec.name},
+                    )
+                    continue
+                vis["alt_text"] = checked.text
+                vis["spec"]["description"] = checked.text
+                (lead if spec.prefer else trail).append(vis)
+            out = lead + out + trail
         return out
 
     def _features(

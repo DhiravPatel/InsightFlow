@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 11 (M21: security and operations gaps: exports, differencing alerts, alert webhook, paced index refresh, security report).**
+**Status: Phase 12 (M22: plugin system: custom agent tools and templates, document loaders, chart types, YAML dictionaries; UI export button).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -32,7 +32,20 @@ Phase 4 adds:
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
 
-Phase 11 closes the remaining security and operations gaps:
+Phase 12 adds extension points ([docs/guides/plugins.md](docs/guides/plugins.md)):
+
+- **Agent tools and templates.** Tools have closed JSON Schema arguments and policy
+  annotations checked on every call, and are read-only under the zero-cost profile. They
+  reach data only through the governed, row-scoped query path.
+- **Document loaders** with an ACL mapper, so new sources are indexed under your policy's
+  roles.
+- **Chart types.** Every spec is checked against the accessibility rules, and alt text is
+  claim-checked.
+- **YAML vocabulary dictionaries**, validated strictly.
+- **Registration:** in code (`client.plugins`) or as modules in `plugins.modules`.
+- **`<InsightAsk>`** now shows "Export CSV" to users allowed to export.
+
+Phase 11 closed the remaining security and operations gaps:
 
 - **Exports** (`client.export`, `GET /answers/<id>/export`) need a separate `can_export`
   grant. Each export re-runs the answer under the current policy, is row-capped and

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from insightflow.agent import runner as agent_runner
 from insightflow.agent.core import Budget, Outcome, Tools, Trace
+from insightflow.agent.extensions import Principal
 from insightflow.agent.templates import Request
 from insightflow.api.response import KPI, Action, AskResponse, Confidence, DataBlock, Narrative
 from insightflow.charts import agentic as chart_builders
@@ -175,7 +176,8 @@ def answer_agentic(svc: AskService, p: Plan, source_id: str, now: datetime) -> A
         )
 
     if (
-        agent_runner.select_template(req) is None
+        agent_runner.select_template(req, svc.plugins.agent if svc.plugins is not None else None)
+        is None
         and "doc" in req.cues
         and svc.documents is not None
     ):
@@ -186,8 +188,15 @@ def answer_agentic(svc: AskService, p: Plan, source_id: str, now: datetime) -> A
         return answer_rag(svc, p, now)
     rt = svc.config.config.runtime
     budget = Budget(queries=max(8, min(rt.max_queries_per_request, 16)))
-    tools = Tools(run_doc, coverage, retrieve, budget, Trace())
-    p.emit("plan", {"template": agent_runner.select_template(req)})
+    ext = svc.plugins.agent if svc.plugins is not None else None
+    principal = Principal(
+        p.ctx.tenant_id,
+        p.ctx.user_id,
+        tuple(p.ctx.roles),
+        lambda: frozenset(fresh().metrics),  # EX-01: annotations checked against current grants
+    )
+    tools = Tools(run_doc, coverage, retrieve, budget, Trace(), extensions=ext, principal=principal)
+    p.emit("plan", {"template": agent_runner.select_template(req, ext)})
     out = agent_runner.run(req, tools)
     if out.status == "denied":
         from insightflow.policy.engine import GENERIC_DENIAL

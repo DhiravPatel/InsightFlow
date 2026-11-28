@@ -61,6 +61,9 @@ export interface Messages {
   errorSignIn: string;
   errorBusy: string;
   rowsTruncated: string;
+  exportData: string;
+  exportDone: string;
+  exportDenied: string;
 }
 
 export const en: Messages = {
@@ -119,6 +122,9 @@ export const en: Messages = {
   errorSignIn: "Please sign in to ask questions.",
   errorBusy: "The system is busy. Please try again in a moment.",
   rowsTruncated: "Showing the first {shown} of {total} rows.",
+  exportData: "Export CSV",
+  exportDone: "The export was downloaded. It is watermarked with your name.",
+  exportDenied: "You are not allowed to export this data.",
 };
 
 export const hi: Messages = {
@@ -177,6 +183,9 @@ export const hi: Messages = {
   errorSignIn: "प्रश्न पूछने के लिए कृपया साइन इन करें।",
   errorBusy: "सिस्टम व्यस्त है। कृपया थोड़ी देर बाद प्रयास करें।",
   rowsTruncated: "{total} में से पहली {shown} पंक्तियाँ दिखाई जा रही हैं।",
+  exportData: "CSV निर्यात करें",
+  exportDone: "निर्यात डाउनलोड हो गया। इस पर आपका नाम अंकित है।",
+  exportDenied: "आपको यह डेटा निर्यात करने की अनुमति नहीं है।",
 };
 
 export const catalogues: Readonly<Record<string, Messages>> = { en, hi };

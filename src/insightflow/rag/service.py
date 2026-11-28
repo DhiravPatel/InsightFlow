@@ -9,7 +9,7 @@ Metadata per document comes from Markdown front matter or, for PDF/DOCX, a sidec
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -20,7 +20,8 @@ import yaml
 from insightflow.ir.nodes import Collection
 from insightflow.policy.engine import PolicyDecision
 from insightflow.rag.answer import RagAnswer, compose
-from insightflow.rag.extract import SUPPORTED, DocumentError, extract
+from insightflow.rag.extensions import CollectionLoader
+from insightflow.rag.extract import SUPPORTED, DocumentError, Extracted, extract
 from insightflow.rag.retrieve import Retrieval, retrieve
 from insightflow.rag.store import Access, DocumentStore, IngestResult
 
@@ -43,8 +44,24 @@ def access_for(decision: PolicyDecision, roles: Iterable[str]) -> Access:
 
 
 class DocumentService:
-    def __init__(self, store: DocumentStore) -> None:
+    def __init__(self, store: DocumentStore, loaders: Sequence[CollectionLoader] = ()) -> None:
         self.store = store
+        #: EX-02 plugin loaders by file suffix.
+        self.loaders: dict[str, CollectionLoader] = {}
+        for ld in loaders:
+            self.add_loader(ld)
+
+    def add_loader(self, loader: CollectionLoader) -> None:
+        loader.validate()
+        for s in loader.suffixes:
+            if s in self.loaders:
+                raise DocumentError(f"suffix {s!r} already has a loader", code="IF-PLUGIN-INVALID")
+        for s in loader.suffixes:
+            self.loaders[s] = loader
+
+    def _extract(self, path: Path) -> Extracted:
+        loader = self.loaders.get(path.suffix.lower())
+        return loader.extract(path)[0] if loader is not None else extract(path)
 
     def _meta(
         self, path: Path, extracted_meta: dict[str, Any], overrides: dict[str, Any]
@@ -79,7 +96,7 @@ class DocumentService:
         today: date | None = None,
         **overrides: Any,
     ) -> IngestResult:
-        ex = extract(path)
+        ex = self._extract(path)
         meta = self._meta(path, ex.meta, overrides)
         acl = meta.get("acl") or {}
         return self.store.ingest(
@@ -109,7 +126,8 @@ class DocumentService:
         """``pace`` is called before each file (ZC-OPS-07 idle-window and CPU throttling)."""
         rep = SyncReport()
         seen: set[str] = set()
-        files = sorted(p for p in directory.rglob("*") if p.suffix.lower() in SUPPORTED)
+        kinds = set(SUPPORTED) | set(self.loaders)
+        files = sorted(p for p in directory.rglob("*") if p.suffix.lower() in kinds)
         for p in files:
             if pace is not None:
                 pace()

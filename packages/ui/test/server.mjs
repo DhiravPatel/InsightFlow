@@ -54,8 +54,19 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+const EXPORT_OK = "e".repeat(31) + "1";
+const EXPORT_DENIED = "e".repeat(31) + "2";
+
 function answerFor(question) {
-  const name = ROUTES[question.trim().toLowerCase()] ?? "abstained";
+  const q = question.trim().toLowerCase();
+  // SEC2-10: the breakdown answer, offered for export (one export works, one is refused).
+  if (q === "exportable breakdown" || q === "export refused") {
+    const r = structuredClone(fx("breakdown").response);
+    r.request_id = q === "exportable breakdown" ? EXPORT_OK : EXPORT_DENIED;
+    r.actions = [...r.actions, { type: "export", label: "Export data", dimension: null }];
+    return r;
+  }
+  const name = ROUTES[q] ?? "abstained";
   return fx(name).response;
 }
 
@@ -99,6 +110,16 @@ const server = createServer(async (req, res) => {
       return how[1] === h.request_id ? json(res, 200, h) : json(res, 404, { error: { code: "IF-REQUEST-UNKNOWN", message: "unknown request_id" } });
     }
     if (req.method === "POST" && /^\/answers\/[0-9a-f]{32}\/feedback$/.test(path)) return json(res, 200, { recorded: true });
+    const exp = /^\/answers\/([0-9a-f]{32})\/export$/.exec(path);
+    if (req.method === "GET" && exp) {
+      if (exp[1] === EXPORT_DENIED) return json(res, 403, { error: { code: "IF-AUTH-EXPORT", message: "exporting this data is not permitted for you" } });
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="insightflow-${exp[1].slice(0, 8)}-test.csv"`,
+        "cache-control": "no-store",
+      });
+      return res.end("# insightflow_export: test\n# exported_by: mgr.south\noutlet,net_sales\nKoramangala,100\n");
+    }
     return json(res, 404, { error: { code: "IF-REQUEST-UNKNOWN", message: "not found" } });
   }
   if (url.pathname === "/__calls") return json(res, 200, calls.get(url.searchParams.get("t") ?? "") ?? []);

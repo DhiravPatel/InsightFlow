@@ -1821,3 +1821,85 @@ restart or span sidecar replicas; a persistent answer index is M18/M20 work if n
    - **Drift guard:** a unit test fails when a mapped test is renamed or removed.
    - **What it is not:** evidence assembled from our own suites, not an external
      penetration test.
+
+## ADR-055 — Plugin system and extension points (M22)
+
+**Status:** accepted. Items 2, 3 and 5 need sign-off.
+
+1. **One in-process registry (IF-SYS-008).**
+   - **Where:** `client.plugins` (`insightflow.plugins.PluginRegistry`) holds tools,
+     templates, document loaders and chart types.
+   - **How plugins arrive:** registered in code, or through `plugins.modules`, importable
+     modules that define `register(registry)`.
+   - **Loading:** modules are imported once, at the first `open()`, and not again on
+     `reload()`. Programmatic registrations survive `reload()`. A module that cannot be
+     imported, has no `register` or raises during registration stops `open()` with
+     `IF-PLUGIN-LOAD`, so a partial extension set is never served.
+   - **Attestation:** `doctor --zero-cost` lists configured plugin modules. Their code is the
+     adopter's own: InsightFlow enforces what plugins can reach, not what a module does at
+     import.
+   - **Specs live in their own layers:** `agent/extensions.py`, `rag/extensions.py`,
+     `charts/extensions.py`. `plugins/` (layer 7) only aggregates them, so the import-layer
+     rule (ADR-001) holds.
+2. **Tools (EX-01; needs sign-off).**
+   - **Arguments:** a closed JSON Schema object (`additionalProperties: false`), validated
+     on every call. An optional result schema is validated too.
+   - **Results:** a JSON object of bounded size.
+   - **Policy annotations:** `required_roles` and `required_metrics` are checked against the
+     principal's current grants on each call.
+   - **Data access:** handlers get only the arguments, the principal's ids and roles, and
+     `metric_query`, the policy-scoped executor path that spends the query budget. They get
+     no connector, store or policy engine.
+   - **Side effects:**
+     - `read_only` only, under the zero-cost profile;
+     - `writes` and `external_network` need `profile: extended` plus
+       `plugins.allow_side_effects`, which zero-cost config rejects (ZC-R10).
+   - **Bounds:** every call spends the agent's `tool_calls` budget, is traced (argument names
+     only) and has a timeout.
+   - **Timeout limit:** a handler that times out keeps running on a 4-thread pool, because
+     Python cannot kill a thread. Its result is discarded.
+3. **Templates (needs sign-off).**
+   - **Selection:** plugin templates are tried only after the built-in templates decline, and
+     only for questions the router already sends to the agent (L6–L8 and briefs). Widening
+     the router to new question shapes would change routing for everyone and needs its own
+     decision.
+   - **Numbers:** a template's numbers must be registered as evidence (`agent.core.num`).
+     Unregistered ones are removed by the claim checker; the test shows this.
+4. **Document loaders (EX-02).**
+   - **What a loader provides:** a loader adds file suffixes and turns a file into text pages
+     plus metadata. Its ACL mapper returns `{"roles", "units"}` identifiers, so source-system
+     groups map to policy roles. Unknown keys or malformed ids are rejected.
+   - **Collection:** documents land in the loader's declared IR collection category, which
+     the file content cannot override; `Retrieve.collections` is part of the closed IR
+     schema. The rest is the built-in pipeline: versioning, chunking, FTS5, ACL in SQL,
+     verified quotes.
+   - **Failures and bounds:** a failing loader is one file error in the sync report.
+     Pages and bytes are capped.
+5. **New collection names would change the IR schema (needs sign-off).** Allowing plugins to
+   add collection names means opening the `Collection` enum (IR v2, frozen after Phase 2 by
+   CLAUDE.md). Not done; plugins map onto the eight existing categories.
+6. **Charts (EX-03).**
+   - **Run-time check:** a plugin chart's spec is checked against Part XII's rules every
+     time it is built:
+     - Vega-Lite v5;
+     - a mark or composition;
+     - a factual, non-evaluative title and a description;
+     - the Okabe-Ito palette;
+     - embedded data of at most 500 rows, no data URLs;
+     - provenance in `usermeta`;
+     - JSON-serializable.
+   - **Alt text:** comes from the plugin's `describe` and passes the claim checker. A chart
+     with an untraceable number in its alt text is dropped.
+   - **Fallback:** failures are dropped and logged. The built-in chart and the data table
+     always remain.
+   - **Schema validation:** full Vega-Lite JSON-Schema validation is left to plugin authors'
+     own tests (the schema is vendored under `tests/fixtures`), to avoid shipping 1.8 MB in
+     the wheel.
+7. **Dictionaries (EX-04)** stay plain YAML, now validated strictly:
+   - known keys only: `version`, `description`, `replacements`, `negations`, `devanagari`;
+   - string values of at most 80 characters;
+   - errors (`IF-NORM-DICTIONARY`) name the file, not its path.
+8. **Export button (UI).** `<InsightAsk>` shows "Export CSV" only when the answer carries the
+   `export` action and the transport implements `exportData`. The file comes from the server
+   (watermarked, ADR-054) and is downloaded through an object URL. A refusal is announced in
+   the live region.

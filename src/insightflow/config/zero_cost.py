@@ -156,6 +156,16 @@ def scan(raw: Mapping[str, Any]) -> tuple[Finding, ...]:
         if isinstance(value, str) and value not in allowed:
             add(key, value, rule, f"is not an embedded engine (allowed: {sorted(allowed)})")
 
+    # ZC-R10: plugin tools with side effects (writes, outbound network) are not zero cost.
+    effects = _get(raw, "plugins.allow_side_effects")
+    if isinstance(effects, list | tuple) and effects:
+        add(
+            "plugins.allow_side_effects",
+            list(effects),
+            "ZC-R10",
+            "permits plugin tools with side effects",
+        )
+
     # ZC-R8/ZC-R9: generic scans outside connector definitions.
     for path, value in _walk(raw, ""):
         if _exempt(path):

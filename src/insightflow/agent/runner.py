@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 from insightflow.agent.core import BudgetExhaustedError, Outcome, Tools
+from insightflow.agent.extensions import AgentExtensions
 from insightflow.agent.templates import TEMPLATES, UNAVAILABLE, Request
 from insightflow.errors import InsightFlowError
 
@@ -54,7 +55,20 @@ def _unmatched_subject(req: Request, template: str) -> str | None:
     return None if phrase in names else m.group(1)
 
 
-def select_template(req: Request) -> str | None:
+def select_template(req: Request, ext: AgentExtensions | None = None) -> str | None:
+    """Built-in templates first; then the first plugin template that matches (EX-01)."""
+    name = _builtin_template(req)
+    if name is None and ext is not None:
+        for spec in ext.templates.values():
+            try:
+                if spec.matches(req):
+                    return f"plugin:{spec.name}"
+            except Exception:  # noqa: S112 - a broken matcher never selects its template
+                continue
+    return name
+
+
+def _builtin_template(req: Request) -> str | None:
     q = req.question.lower()
     named = " ".join(
         " ".join([m.label, *m.synonyms]).lower()
@@ -78,27 +92,35 @@ def select_template(req: Request) -> str | None:
 
 
 def run(req: Request, tools: Tools) -> Outcome:
-    name = select_template(req)
+    name = select_template(req, tools.extensions)
+    plugin = (
+        tools.extensions.templates[name.removeprefix("plugin:")]
+        if name is not None and name.startswith("plugin:") and tools.extensions is not None
+        else None
+    )
     out = Outcome(status="unsupported", template=name or "")
     tools.trace.template = out.template
     tools.trace.state("PLAN", template=name, level=req.level, cues=sorted(req.cues))
     if name in UNAVAILABLE:
         out.reason = f"the {name} template is not available: {UNAVAILABLE[name]}"
         return out
-    if name is None or name not in TEMPLATES:
+    if name is None or (name not in TEMPLATES and plugin is None):
         out.reason = "no plan template fits this question"
         return out
     if not req.metrics:
         out.status, out.reason = "abstained", "the question names no metric I can measure"
         return out
-    unmatched = _unmatched_subject(req, name)
+    unmatched = _unmatched_subject(req, name) if plugin is None else None
     if unmatched:  # never analyse a nearby metric in place of the one asked about
         out.status = "abstained"
         closest = req.label(req.metrics[0])
         out.reason = f"I could not match '{unmatched}' to a metric; the closest was {closest}"
         return out
     try:
-        TEMPLATES[name](req, tools, out)
+        if plugin is not None:
+            plugin.run(req, tools, out)
+        else:
+            TEMPLATES[name](req, tools, out)
     except BudgetExhaustedError as exc:
         tools.trace.state("SYNTHESIZE", budget_exhausted=exc.detail)
         out.status = "partial" if out.short else "failed"
@@ -114,6 +136,12 @@ def run(req: Request, tools: Tools) -> Outcome:
             out.limitations.append(f"a step failed ({exc.code}); results so far are shown")
         else:
             out.status, out.reason = "unsupported", exc.detail
+    except Exception as exc:  # a plugin template bug must not crash the request
+        if plugin is None:
+            raise
+        tools.trace.state("SYNTHESIZE", error=type(exc).__name__)
+        out.status, out.reason = "failed", f"the {name} template failed"
+        out.short = ""
     out.assumptions += [n for n in req.notes if n not in out.assumptions]
     out.metric_ids = list(req.metrics[:1])
     tools.trace.state("SYNTHESIZE", status=out.status, budget=tools.budget.snapshot())

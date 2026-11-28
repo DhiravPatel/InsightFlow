@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from insightflow.agent.extensions import AgentExtensions, Principal, call_tool
 from insightflow.errors import InsightFlowError
 from insightflow.evidence.bundle import EvidenceBundle
 from insightflow.execute.coordinator import ExecutionResult, TabularResult
@@ -98,6 +99,13 @@ class Tools:
     certified: list[bool] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     assumptions: list[str] = field(default_factory=list)
+    #: EX-01: registered plugin tools and templates, and the original principal for them.
+    extensions: AgentExtensions | None = None
+    principal: Principal | None = None
+
+    def call(self, name: str, args: dict[str, Any], purpose: str) -> dict[str, Any]:
+        """Call a registered plugin tool (validated, policy-annotated, budgeted, traced)."""
+        return call_tool(self, name, args, purpose)
 
     def metric_query(self, q: MetricQuery, purpose: str) -> TabularResult:
         self.budget.spend("queries")

@@ -9,7 +9,11 @@
 - sources with quotes;
 - clarification chips;
 - a "How was this calculated?" dialog (plain words; SQL only for users allowed to see it);
-- feedback.
+- feedback;
+- an "Export CSV" button, only on answers the server marks exportable (the user has the policy's
+  `can_export` grant). The file is built and watermarked by the server
+  (`GET <endpoint>/answers/<id>/export`); a custom `Transport` adds it by implementing
+  `exportData(requestId, format)`.
 
 Everything is served by your app, with no CDN. The browser talks only to **your** route (see
 `createAskHandler` in `@insightflow/sdk`, or the Python adapters).

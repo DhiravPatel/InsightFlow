@@ -21,6 +21,12 @@ export interface AskInput {
   readonly signal?: AbortSignal;
 }
 
+/** A downloaded export (SEC2-10): watermarked by the server, never built in the browser. */
+export interface ExportFile {
+  readonly blob: Blob;
+  readonly filename: string;
+}
+
 /** Hosts with their own API shape implement this instead of using `endpoint`. */
 export interface Transport {
   ask(input: AskInput): Promise<AskResponse>;
@@ -28,6 +34,8 @@ export interface Transport {
   suggestions(prefix: string, signal?: AbortSignal): Promise<readonly Suggestion[]>;
   howCalculated(requestId: string): Promise<HowCalculated | null>;
   feedback(requestId: string, input: FeedbackInput): Promise<void>;
+  /** Optional: offered only when the answer carries an `export` action. */
+  exportData?(requestId: string, format: "csv" | "json"): Promise<ExportFile>;
 }
 
 async function errorOf(res: Response): Promise<InsightFlowError> {
@@ -98,6 +106,16 @@ export function httpTransport(endpoint: string, fetchImpl: typeof fetch = fetch.
     async feedback(requestId, input) {
       const res = await post(`/answers/${encodeURIComponent(requestId)}/feedback`, input);
       if (!res.ok) throw await errorOf(res);
+    },
+    async exportData(requestId, format) {
+      const res = await fetchImpl(`${base}/answers/${encodeURIComponent(requestId)}/export?format=${format}`, {
+        credentials: "same-origin",
+        headers: { accept: format === "csv" ? "text/csv" : "application/json" },
+      });
+      if (!res.ok) throw await errorOf(res);
+      const cd = res.headers.get("content-disposition") ?? "";
+      const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? `insightflow-export.${format}`;
+      return { blob: await res.blob(), filename: name.replace(/[^A-Za-z0-9._-]/g, "_") };
     },
   };
 }

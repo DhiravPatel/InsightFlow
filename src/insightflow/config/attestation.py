@@ -209,6 +209,10 @@ class Attestation:
     zero_cost_ok: bool
     problems: tuple[str, ...]
     attestation_hash: str
+    #: IF-SYS-008: host plugin modules. Their code is the adopter's own: InsightFlow enforces
+    #: read-only tools and governed data access at run time but cannot attest what the module
+    #: itself imports or calls, so they are listed for review.
+    plugins: tuple[str, ...] = ()
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True)
@@ -258,6 +262,9 @@ def build_attestation(loaded: LoadedConfig, lookup: DistLookup = _lookup) -> Att
         "components": [asdict(c) for c in components],
         "outside_zero_cost": list(notices),
     }
+    plugins = tuple(loaded.config.plugins.modules)
+    if plugins:  # only then, so attestations without plugins keep their hash
+        body["plugins"] = list(plugins)
     digest = hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -271,6 +278,7 @@ def build_attestation(loaded: LoadedConfig, lookup: DistLookup = _lookup) -> Att
         not problems,
         tuple(problems),
         digest,
+        plugins,
     )
 
 
@@ -291,6 +299,13 @@ def render_text(att: Attestation) -> str:
         lines += ["", "  Outside Zero-Cost profile:"] + [
             f"    - {n}" for n in att.outside_zero_cost
         ]
+    if att.plugins:
+        lines += [
+            "",
+            "  Plugin modules (host code; review it: InsightFlow enforces read-only tools",
+            "  and governed data access, but does not inspect the module):",
+        ]
+        lines += [f"    - {m}" for m in att.plugins]
     lines += [""] + [f"  PROBLEM: {p}" for p in att.problems]
     lines += [
         f"  paid calls required: {'none' if att.zero_cost_ok else 'see problems'}",

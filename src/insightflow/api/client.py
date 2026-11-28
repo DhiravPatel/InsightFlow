@@ -61,6 +61,7 @@ from insightflow.normalize.normalizer import load_lexicon
 from insightflow.obs.alerts import AlertSink
 from insightflow.obs.logging import get_logger, operation
 from insightflow.obs.metrics import Registry
+from insightflow.plugins import PluginRegistry
 from insightflow.policy.differencing import DifferencingMonitor
 from insightflow.policy.engine import PolicyDecision, PolicyEngine
 from insightflow.rag.service import DocumentService, SyncReport
@@ -125,6 +126,13 @@ class InsightFlow:
         )
         #: ZC-OPS-04 alert sink and SEC2-06 monitor; rebuilt from config on open/reload.
         self.alerts: AlertSink | None = None
+        #: IF-SYS-008 plugin registry (EX-01..03). Programmatic registrations survive reload();
+        #: ``plugins.modules`` are imported once, at the first open().
+        cfg0 = loaded.config
+        self.plugins = PluginRegistry(
+            profile=cfg0.profile, allow_side_effects=frozenset(cfg0.plugins.allow_side_effects)
+        )
+        self.plugins.on_change = self._plugins_changed
         self.differencing: DifferencingMonitor | None = None
         self.metrics.gauge(
             "insightflow_answer_cache_errors_total",
@@ -175,9 +183,19 @@ class InsightFlow:
             )
             return self
 
+    def _plugins_changed(self) -> None:
+        """Keep the open document service in step with loaders registered after open()."""
+        if self._docs is not None:
+            self._docs.loaders.clear()
+            for ld in self.plugins.loaders:
+                self._docs.add_loader(ld)
+
     def _build_services(self) -> None:
         cfg = self._loaded.config
         assert self._store is not None
+        todo = [m for m in cfg.plugins.modules if m not in self.plugins.modules]
+        if todo:
+            self.plugins.load_modules(todo)
         self._policy = (
             PolicyEngine.from_file(self._loaded.resolve_path(cfg.policy.path))
             if cfg.policy.path
@@ -237,7 +255,7 @@ class InsightFlow:
         self._docs = None
         if cfg.retrieval.enabled:
             index = self._loaded.resolve_path(cfg.retrieval.index_path) / "documents.db"
-            self._docs = DocumentService(DocumentStore(index))
+            self._docs = DocumentService(DocumentStore(index), self.plugins.loaders)
         registry = None
         if any(t.enabled for t in cfg.models.tiers.values()):
             from insightflow.config import sizing
@@ -266,6 +284,7 @@ class InsightFlow:
             metrics=self.metrics,
             alerts=self.alerts,
             differencing=self.differencing,
+            plugins=self.plugins,
         )
         latest = store.latest_calibration("*")
         if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active

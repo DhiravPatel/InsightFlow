@@ -303,6 +303,25 @@ class ImprovementConfig(_Strict):
     min_cases_for_ece: int = Field(default=20, ge=5)
 
 
+class PluginsConfig(_Strict):
+    """IF-SYS-008: importable modules that define ``register(registry)``."""
+
+    modules: tuple[str, ...] = Field(default=(), max_length=32)
+    #: Side-effect classes plugin tools may declare besides ``read_only``. Must stay empty under
+    #: the zero-cost profile (ZC-R10).
+    allow_side_effects: tuple[Literal["writes", "external_network"], ...] = ()
+
+    @field_validator("modules")
+    @classmethod
+    def _dotted(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        import re
+
+        for m in v:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", m):
+                raise ValueError(f"plugin module {m!r} is not a dotted Python module name")
+        return v
+
+
 class InsightFlowConfig(_Strict):
     profile: Profile = "zero_cost"
     mode: Mode = "embedded"
@@ -327,6 +346,7 @@ class InsightFlowConfig(_Strict):
     mcp: McpConfig = Field(default_factory=McpConfig)
     digests: DigestsConfig = Field(default_factory=DigestsConfig)
     improvement: ImprovementConfig = Field(default_factory=ImprovementConfig)
+    plugins: PluginsConfig = Field(default_factory=PluginsConfig)
     connectors: tuple[ConnectorConfig, ...] = ()
 
     @model_validator(mode="after")
