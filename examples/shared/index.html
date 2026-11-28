@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ask your data (example host app)</title>
+  </head>
+  <body>
+    <main style="max-width: 48rem; margin: 2rem auto; font-family: system-ui, sans-serif">
+      <h1>Sales insights</h1>
+      <p>Signed in as <strong id="who"></strong>. Answers are limited to what this user may see.</p>
+      <insight-ask endpoint="/insights" stream></insight-ask>
+    </main>
+    <script type="module" src="/static/insight-ask.js"></script>
+    <script type="module" src="/static/who.js"></script>
+  </body>
+</html>

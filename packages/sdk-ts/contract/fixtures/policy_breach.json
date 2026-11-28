@@ -1,0 +1,257 @@
+{
+  "case": {
+    "persona": "manager",
+    "question": "What is the food cost limit in the kitchen SOP?"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "ee15682f4bb899aa4d5999b1e494272c",
+    "status": "answered",
+    "level": "L8",
+    "route": "agentic",
+    "certified": true,
+    "confidence": {
+      "score": 0.8,
+      "band": "medium",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted for this route",
+        "template policy_breach"
+      ],
+      "calibrated": false
+    },
+    "answer": "No outlet exceeded the Food cost % limit of 35.1% in 2026-09-01 to 2026-10-01.",
+    "narrative": {
+      "short": "No outlet exceeded the Food cost % limit of 35.1% in 2026-09-01 to 2026-10-01.",
+      "full": "No outlet exceeded the Food cost % limit of 35.1% in 2026-09-01 to 2026-10-01.\n\nThreshold\n“Food cost must not exceed 35.1% of food sales per outlet per month.” (Kitchen SOP v1, §7 Food cost (effective 2026-01-01)) [1]\n\nMeasured with: Food cost % by Outlet, 2026-09-01 to 2026-10-01 (plan node n4; the query is listed in provenance)."
+    },
+    "kpis": [],
+    "data": {
+      "columns": [
+        "outlet",
+        "food_cost_pct",
+        "threshold",
+        "breach"
+      ],
+      "rows": [
+        [
+          "Koramangala",
+          32.923201056260545,
+          35.1,
+          false
+        ],
+        [
+          "Indiranagar",
+          34.91951905362164,
+          35.1,
+          false
+        ]
+      ],
+      "row_count": 2,
+      "truncated": false
+    },
+    "visualizations": [
+      {
+        "shape": "S18",
+        "kind": "table",
+        "data_table_ref": "data",
+        "spec": null,
+        "alt_text": "No outlet exceeded the Food cost % limit of 35.1% in 2026-09-01 to 2026-10-01."
+      },
+      {
+        "shape": "S18",
+        "kind": "threshold_bar",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "title": "Food cost % by outlet against the policy limit, 2026-09-01 to 2026-10-01",
+          "data": {
+            "values": [
+              {
+                "outlet": "Koramangala",
+                "food_cost_pct": 32.923201056260545,
+                "breach": false
+              },
+              {
+                "outlet": "Indiranagar",
+                "food_cost_pct": 34.91951905362164,
+                "breach": false
+              }
+            ]
+          },
+          "usermeta": {
+            "metric_ids": [
+              "food_cost_pct"
+            ],
+            "period": "2026-09-01 to 2026-10-01",
+            "shape": "S18"
+          },
+          "config": {
+            "range": {
+              "category": [
+                "#0072B2",
+                "#E69F00",
+                "#009E73",
+                "#CC79A7",
+                "#56B4E9",
+                "#D55E00",
+                "#F0E442",
+                "#000000"
+              ]
+            },
+            "view": {
+              "stroke": null
+            }
+          },
+          "layer": [
+            {
+              "mark": {
+                "type": "bar",
+                "tooltip": true
+              },
+              "encoding": {
+                "y": {
+                  "field": "outlet",
+                  "type": "nominal",
+                  "sort": "-x",
+                  "title": "Outlet"
+                },
+                "x": {
+                  "field": "food_cost_pct",
+                  "type": "quantitative",
+                  "scale": {
+                    "zero": true
+                  },
+                  "axis": {
+                    "labelExpr": "'' + (abs(datum.value) >= 1e7 ? format(datum.value / 1e7, '.2~f') + ' Cr' : abs(datum.value) >= 1e5 ? format(datum.value / 1e5, '.2~f') + ' L' : format(datum.value, ',.4~')) + '%'",
+                    "title": null
+                  }
+                },
+                "color": {
+                  "condition": {
+                    "test": "datum.breach",
+                    "value": "#D55E00"
+                  },
+                  "value": "#0072B2"
+                }
+              }
+            },
+            {
+              "data": {
+                "values": [
+                  {
+                    "threshold": 35.1
+                  }
+                ]
+              },
+              "mark": {
+                "type": "rule",
+                "color": "#D55E00",
+                "strokeWidth": 2
+              },
+              "encoding": {
+                "x": {
+                  "field": "threshold",
+                  "type": "quantitative"
+                }
+              }
+            }
+          ]
+        },
+        "data_table_ref": "data",
+        "alt_text": "No outlet exceeded the Food cost % limit of 35.1% in 2026-09-01 to 2026-10-01."
+      }
+    ],
+    "drivers": [],
+    "forecast": null,
+    "citations": [
+      {
+        "n": 1,
+        "doc_id": "kitchen_sop",
+        "title": "Kitchen SOP",
+        "collection": "sop",
+        "version": 1,
+        "status": "current",
+        "effective_from": "2026-01-01",
+        "section": "§7 Food cost",
+        "page": 1,
+        "content_hash": "sha256:7547f68817b7f951de08e4dbfd7769ef61be353a99d532a29e98d476e4bd7301",
+        "chunk_id": "87c5c3e04c11ccf19890",
+        "quote": "Food cost must not exceed 35.1% of food sales per outlet per month.",
+        "suspicious": false
+      }
+    ],
+    "provenance": {
+      "request_id": "ee15682f4bb899aa4d5999b1e494272c",
+      "query_ids": [
+        "2382ceb1a51b5d84"
+      ],
+      "ir_hash": "df6b513a94e136fbeea550693ae28fc955bbe8d76161b311f886974eb909514b",
+      "ir_version": "2.0",
+      "metric_versions": {
+        "food_cost_pct": 1
+      },
+      "source_ids": [],
+      "policy_version": 1,
+      "policy_fingerprint": "f43b4576321c45aa8d75225885d2e1ede5a4b14bec061b1d31672e181a6cdb08",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L8",
+      "routing": {
+        "route": "agentic",
+        "rule": "R8",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 1.0,
+          "s_table": 0.0,
+          "s_doc": 1.0,
+          "s_multi": 0.0,
+          "s_ambig": 0.0,
+          "s_scope": 1,
+          "injection": false,
+          "level": "L8"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "s_doc"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": null
+    },
+    "assumptions": [
+      "time window: previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+      "results are limited to your organization scope",
+      "food_item_sales applies its definition filters: items.is_food = true; bill_items.is_void = false; bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+    ],
+    "limitations": [],
+    "follow_up_questions": [],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 1,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

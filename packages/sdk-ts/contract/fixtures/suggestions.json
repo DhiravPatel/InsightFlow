@@ -1,0 +1,18 @@
+{
+  "suggestions": [
+    {
+      "text": "Net sales this month",
+      "kind": "kpi",
+      "metric_ids": [
+        "net_sales"
+      ]
+    },
+    {
+      "text": "Cancelled orders this month",
+      "kind": "kpi",
+      "metric_ids": [
+        "cancelled_orders"
+      ]
+    }
+  ]
+}

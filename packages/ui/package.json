@@ -1,7 +1,51 @@
 {
   "name": "@insightflow/ui",
-  "version": "0.0.0",
-  "private": true,
-  "description": "<InsightAsk> React + Web Component (not implemented yet; docs/PLAN.md M17).",
-  "license": "Apache-2.0"
+  "version": "0.1.0",
+  "description": "<InsightAsk> React component and <insight-ask> Web Component for InsightFlow answers: KPI cards, Vega-Lite charts with a table toggle, narrative, citations, clarification chips, a how-calculated drawer and feedback. No CDN.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": [
+    "./dist/insight-ask.js"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web-component": "./dist/insight-ask.js",
+    "./styles.css": "./dist/styles.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node build.mjs",
+    "test": "node build.mjs && node scripts/check-bundle.mjs && playwright test"
+  },
+  "peerDependencies": {
+    "react": ">=18.2 <20",
+    "react-dom": ">=18.2 <20"
+  },
+  "dependencies": {
+    "@insightflow/sdk": "workspace:*",
+    "vega": "5.33.1",
+    "vega-embed": "6.29.0",
+    "vega-interpreter": "1.2.1",
+    "vega-lite": "5.23.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3"
+  }
 }

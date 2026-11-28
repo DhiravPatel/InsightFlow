@@ -33,6 +33,7 @@ from insightflow.compile.compiler import (
     _q,
     _table,
 )
+from insightflow.compile.dialects import render
 from insightflow.errors import CompileError
 from insightflow.ir.nodes import FieldRef, TableQuery
 from insightflow.semantic.expressions import parse_column_ref
@@ -218,7 +219,7 @@ class _TableCompiler(_MetricCompiler):
             self.warnings.append("the join path includes an unreviewed edge; check the result")
         return gateway.approve(
             dialect=self.opts.dialect,
-            sql=sel.sql(dialect=self.opts.dialect),
+            sql=render(sel, self.opts.dialect),
             params=self.params.values,
             allowed_tables=self.tables,
             output=tuple(out),

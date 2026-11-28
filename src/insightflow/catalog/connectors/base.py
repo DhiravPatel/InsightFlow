@@ -33,7 +33,7 @@ Dialect = Literal["sqlite", "duckdb", "postgres", "mysql"]
 @dataclass(frozen=True, slots=True)
 class Capabilities:
     dialect: Dialect
-    param_style: Literal["named_colon", "named_dollar"]
+    param_style: Literal["named_colon", "named_dollar", "pyformat"]
     supports_cancel: bool
     supports_read_only_session: bool
     supports_watermark: bool
@@ -239,8 +239,25 @@ class Connector(Protocol):
 
 
 def resolve_dsn(dsn: str, base_dir: Path | None = None) -> str:
-    """``env:VAR`` -> value of VAR; relative paths resolved against ``base_dir``."""
-    if dsn.startswith("env:"):
+    """``env:VAR`` -> value of VAR; ``secretfile:PATH`` -> the file's content (stripped), e.g.
+    a mounted container secret that is rotated in place and re-read on reload/SIGHUP
+    (ZC-OPS-05); relative paths resolved against ``base_dir``."""
+    if dsn.startswith("secretfile:"):
+        ref = Path(dsn[len("secretfile:") :]).expanduser()
+        if not ref.is_absolute() and base_dir is not None:
+            ref = base_dir / ref
+        try:
+            content = ref.read_text(encoding="utf-8").strip()
+        except OSError:
+            raise ConnectorError(
+                f"secret file {ref.name!r} cannot be read", code="IF-CONN-DSN-MISSING"
+            ) from None
+        if not content or content.startswith(("env:", "secretfile:")):
+            raise ConnectorError(
+                f"secret file {ref.name!r} is empty or indirect", code="IF-CONN-DSN-MISSING"
+            )
+        dsn = content
+    elif dsn.startswith("env:"):
         var = dsn[4:]
         value = os.environ.get(var)
         if not value:
@@ -248,6 +265,8 @@ def resolve_dsn(dsn: str, base_dir: Path | None = None) -> str:
                 f"environment variable {var!r} is not set", code="IF-CONN-DSN-MISSING"
             )
         dsn = value
+    if dsn.startswith(("postgresql://", "postgres://", "mysql://")):
+        return dsn  # a server URL, not a path
     for prefix in ("sqlite:///", "duckdb:///", "file:"):
         if dsn.startswith(prefix):
             dsn = dsn[len(prefix) :]
@@ -259,8 +278,9 @@ def resolve_dsn(dsn: str, base_dir: Path | None = None) -> str:
 
 
 def dsn_reference(dsn: str) -> str:
-    """What may be persisted about a DSN: the env-var name, or the path. Never a secret."""
-    if dsn.startswith("env:"):
+    """What may be persisted about a DSN: the env-var name, the secret file's path, or the
+    path. Never a secret."""
+    if dsn.startswith(("env:", "secretfile:")):
         return dsn
     from insightflow.obs.logging import redact_text
 

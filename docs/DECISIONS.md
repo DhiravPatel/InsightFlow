@@ -1336,3 +1336,410 @@ Known and not fixed (documented, not hidden):
 - One-week anomalies in tiny fixtures are smaller than month-over-month noise. "Injected
   anomaly ranked first" holds for 22 of 314 L6 phrasings, all RST/RTL. The agent still
   matches the independent reference on 92.7%.
+
+## ADR-048 — Sidecar (T2) pulled into M17, stdlib HS256 context tokens, feedback outside the audit chain
+
+**Status:** accepted (needs sign-off: it moves part of M18 forward)
+
+**Context.** M17's exit criterion is "contract tests shared with Python pass" for the
+TypeScript SDK, which is a client of the sidecar (XIII.3). The sidecar was planned for M18.
+An SDK tested only against mocks would not show T2 = T1 (VIII.4).
+
+**Decision.**
+- **Sidecar.** A minimal Starlette app (`insightflow.integrations.sidecar`, `[server]`
+  extra, already locked) plus `insightflow sidecar` is in M17. It serves `/v1/ask`,
+  `/v1/ask/stream` (SSE, IX.11 order), `/v1/explain`, `/v1/suggestions`,
+  `/v1/answers/{id}/how`, `/v1/answers/{id}/feedback` and `/v1/health`.
+  - **Binding.** It binds only to loopback or a Unix socket (`check_bind`).
+  - **Browsers.** It refuses any request carrying an `Origin` header (403
+    `IF-AUTH-BROWSER`).
+  - **Identity.** It takes identity only from the bearer token; a body field such as
+    `tenant_id` or `roles` is a 400.
+  - **Still M18:** OpenAPI 3.1 (IF-SYS-114-V05), the FastAPI, Django and Flask adapters,
+    the PHP client, `init`, `studio` and MCP.
+- **Tokens.** HS256 compact JWS on `hmac`/`hashlib` (no PyJWT).
+  - **Accepted form.** One algorithm only; no `none`, `jku`, `jwk` or `x5u`; header
+    `kid` optional.
+  - **Required claims.** `exp`, `iat`, `sub`, `tenant_id` and `aud` are required, and
+    unknown claims are refused.
+  - **Lifetime.** At most 15 min, with 30 s of leeway.
+  - **Secrets.** At least 32 bytes. Rotation uses `IF_SIDECAR_SECRET` and
+    `IF_SIDECAR_SECRET_PREVIOUS`, compared in constant time.
+  - **Why the stdlib.** A one-algorithm verifier is small enough to review and test
+    exhaustively: alg confusion, tampering, claim types and a bit-flip property test.
+    That is preferable to a new dependency with a larger algorithm surface. The TS
+    signer (`node:crypto`) uses the same claim names, and a cross-language test signs in
+    TS and verifies in Python.
+  - **Bug the tests found.** A string `roles` claim was split into single-character
+    roles. Claim types are now checked before `UserContext` is built.
+- **Feedback** is stored in a new `answer_feedback` table (migration 0005). It is one row
+  per principal and answer, and erasable per user (`erase_feedback`). The append-only
+  audit chain records only rating, reason code, request id and whether a comment exists.
+  Free text that may hold personal data never enters a log that cannot be edited.
+- **Answer ownership** (who may rate an answer or read its "how calculated") is kept
+  beside the evidence cache, not inside it, so `client.evidence()` output is unchanged.
+  It covers the last 256 answers per process, in memory.
+  - **Unknown answers.** After a restart, or for older answers, "how calculated" returns
+    404 and feedback is refused (`IF-REQUEST-UNKNOWN`).
+  - **Mismatched principals.** A foreign principal's request id gets the same 404, so it
+    cannot tell whether the answer exists.
+
+**Consequences.** Sidecar answers equal embedded answers (10 cases plus a follow-up, every
+route family), both from Python and from the TS SDK. In-memory ownership does not survive a
+restart or span sidecar replicas; a persistent answer index is M18/M20 work if needed.
+
+## ADR-049 — UI kit choices (M17)
+
+**Status:** accepted
+
+- **Vega-Lite 5.23 / vega 5.33 / vega-embed 6.29**, not the 6.x/7.x majors. The
+  Python chart compiler emits and validates against the vendored Vega-Lite 5.21
+  schema (M11), so the renderer must match that major.
+- **Hardened chart renderer.** The Vega loader refuses every load, so a spec cannot
+  fetch. Expressions run in `vega-interpreter` (`ast: true`), so charts work under a
+  CSP without `'unsafe-eval'`. There is no action menu (its "open in editor" posts the
+  spec to a website), no tooltip handler and no injected default CSS. Every chart has a
+  table toggle, and the table also replaces a chart that fails to draw.
+- **React 19 for development, peer range `>=18.2 <20`.** The Web Component bundles
+  React; the React build keeps react, vega and the SDK external.
+- **TypeScript 5.9.3**, not 7.0. 7.0 is the native-compiler rewrite; 5.9 is the
+  conservative choice for declaration output that downstream tools read.
+- **The browser talks only to the host.** `<InsightAsk endpoint="/insights">` calls the
+  host's own route, which is `createAskHandler` from `@insightflow/sdk` or, in M18, the
+  Python adapters. The handler takes the user from the host session, allow-lists body
+  fields, requires JSON for POST, checks Origin (CSRF) and caps body size. The browser
+  never holds a token or reaches the sidecar.
+- **Clarification chips re-ask with a deterministic rewrite.** The longest run of
+  question words contained in the chosen option is replaced by it ("sales last month" +
+  "Net sales" → "Net sales last month"); otherwise the option is appended. The contract
+  has no "answer this clarification" call, and adding one would change the response
+  contract (ask the human first).
+- **Hindi strings** in the built-in catalogue were written for this repository and have
+  not been reviewed by a native speaker. Hosts can override every string.
+- **Web Component size.** The self-contained bundle is 1.1 MiB minified (React plus
+  Vega); hosts that already ship React should use the React build.
+- **Accessibility evidence** is automated only. axe checks the WCAG 2.2 A/AA tags in
+  13 states for each build, alongside keyboard-only and focus tests. No manual
+  screen-reader audit has been done, and axe does not cover every WCAG criterion.
+
+## ADR-050 — Integrations, CLI completion and digests (M18)
+
+**Status:** accepted (two items need sign-off: Studio deferred, digests render HTML only)
+
+- **One browser endpoint, five hosts.** `integrations/web.py` (`AskEndpoint`) holds all
+  behaviour:
+  - routes, statuses, error bodies;
+  - identity only from the host's `get_user_context`;
+  - body field allow-list, JSON-only POSTs and a same-origin `Origin` check (CSRF);
+  - body caps, `no-store`/`nosniff`.
+
+  The FastAPI router, Flask blueprint and Django URL patterns are thin translations. The
+  Node `createAskHandler` and the PHP `Endpoint` implement the same rules; their codes were
+  aligned (415 `IF-REQUEST-MEDIA`, 405 `IF-REQUEST-METHOD`, auth checked before body size).
+  One matrix test suite runs unchanged against all five hosts.
+- **Django CSRF.** The view is `csrf_exempt`, because `<insight-ask>` posts JSON with
+  `fetch` and carries no Django CSRF token. It enforces its own defence instead: JSON
+  content type only, plus an Origin that must equal the request origin or be allow-listed.
+  Hosts that want Django's token check can wrap the view themselves.
+- **Django typing.** Django ships no type information. Rather than add `django-stubs`
+  (which needs a mypy plugin), `mypy` ignores missing imports for `django.*` only and
+  allows untyped decorators in the adapter module only.
+- **Django licence override.** `uv.lock` forks Django by Python version (5.2.19 for 3.11,
+  6.1.3 for ≥ 3.12). Only one can be installed per environment, so the gate uses a reviewed
+  override (BSD-3-Clause, checked on PyPI).
+- **OpenAPI 3.1** (`integrations/openapi.py`, `insightflow openapi`) is generated from the
+  pydantic models, with a copy in `packages/sdk-ts/contract/openapi.json` that is
+  drift-checked. Evidence:
+  - it validates with `openapi-spec-validator`;
+  - a spec-driven client calls every operation by `operationId` and validates each live
+    response, including error statuses, against the declared schema.
+
+  No third-party code generator (openapi-generator is Java) was run, so "generated clients
+  pass" is shown only by that spec-driven client.
+- **MCP** (`insightflow mcp serve`) is JSON-RPC 2.0 over **stdio only**, on the standard
+  library. Reasons: SEC2-13 (no listener at all), and the `mcp` Python SDK would pull an
+  HTTP stack.
+  - **Protocol:** `initialize` (echoes 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05),
+    `ping`, `tools/list`, `tools/call`, notifications; no batches.
+  - **Identity:** the operator sets `mcp.identity` in config (`auth_source="mcp_local"`);
+    without it the server refuses to start. Tool arguments cannot add identity fields.
+  - **Existence is not leaked:** `get_definition` answers a missing metric and an ungranted
+    one identically.
+- **`init`** writes:
+  - a zero-cost config, validated before it reports success;
+  - a starter model that is valid but empty;
+  - a deny-by-default policy and `.insightflow/.gitignore`.
+
+  The DSN defaults to `env:IF_DB_DSN`, and nothing is overwritten without `--force`.
+- **`suggest --pack`** maps a pack's model onto the discovered catalog.
+  - **Mapping.** References are `entity.column`, and entity ids never change. The optional
+    mapping renames an entity's table and individual columns.
+  - **Dropping.** Anything referencing a missing table or column is dropped, and so is
+    everything depending on it (ratios and derived metrics, glossary entries). Every
+    metric is forced to a draft, and the result is linted against the catalog.
+  - **`--golden-from-fixture SEED`** attaches the pack's reference expectations; they are
+    only meaningful on the pack's own fixture data. They are independent of the compiler,
+    so on any other data they fail and certification stays blocked; a test shows this.
+- **Digests (IF-SYS-117).**
+  - **Running:** run by the host's scheduler (`run-job digest:<id>` or `run-job --due`);
+    no resident process.
+  - **Per-recipient isolation:** each recipient runs every query under their own context
+    through `execute_document`, which bypasses the answer cache, so no result is shared. A
+    recipient who sees nothing is skipped, and receives nothing.
+  - **Output:** self-contained, escaped HTML with inline SVG bars drawn by our own code.
+  - **PDF and PNG are not produced.** They would need a new rendering dependency (for
+    example vl-convert, which bundles a JS engine). IF-SYS-117-V03 stays partial; needs
+    sign-off.
+  - **Delivery hooks:** file drop (atomic rename), host webhook (`Idempotency-Key`,
+    optional HMAC signature) and host mail relay (`Message-ID` derived from the key).
+    Under the zero-cost profile, lint allows only loopback or private addresses.
+  - **Retries:** with exponential backoff; every attempt is recorded in
+    `digest_deliveries` (migration 0006). Delivered keys are never re-sent unless
+    `--force`.
+- **PHP** (`packages/php`, no dependencies, PHP ≥ 8.1, stream contexts so no `curl`).
+  - **No PHPUnit:** Composer isn't in the zero-cost toolchain, so `tests/run.php` is a
+    plain assertion runner.
+  - **Streaming is buffered:** `Endpoint` forwards the SSE stream in one piece, because the
+    PHP request model buffers, so the browser sees the events only at the end.
+  - **Empty objects:** `Client` returns associative arrays, so an empty JSON object comes
+    back as `[]`. Hosts that re-send a response to a browser must use `Endpoint`, which
+    forwards bytes untouched.
+- **Studio is deferred to M19.** Metric review and approval UI on loopback fits M19's
+  feedback-review loop. M18 covers approval through the CLI (`metric-test`, `certify`).
+  Needs sign-off.
+- **Adoption path** (`scripts/adoption_path.py`, `make adoption`) runs XIII.2 steps 2–8
+  and times them, then puts `<insight-ask>` live in a FastAPI (T1), a Node (T2) and a PHP
+  (T2) example host. Its timings are **machine time**, not the human time XIII.2 targets.
+
+## ADR-051 — Feedback-to-fix loop, drift, schema impact, Studio and the browser profile (M19)
+
+**Status:** accepted. Items 7 and 8 need sign-off.
+
+1. **Fixes are overlays, never edits.** Active fixes of kinds `synonym`,
+   `clarification_rule` and `metric_version` are applied on top of the owner's YAML whenever
+   the model loads. The store keeps versioning the owner's YAML (the effective text is not
+   stored), and each metric's recorded definition is the owner's unless a `metric_version`
+   fix bumped it. A synonym is vocabulary, not a definition change, so it never trips the
+   "changed without a version bump" guard. The normalizer cache key now includes the
+   vocabulary, so a new synonym takes effect at once.
+2. **Fix types (IF-SYS-118-V03).**
+   - **`synonym`:** a collision with another target is refused; it must become a
+     clarification rule (SM-02).
+   - **`value_alias`:** uses the existing value-index alias.
+   - **`verified_query`:** loaded as owner-approved, with the replay hash as its test hash.
+   - **`metric_version`:** only label, description, expression, filters, numerator,
+     denominator and synonyms may change. The version is bumped, and the new version is
+     uncertified until its golden tests pass and an owner certifies it.
+   - **`clarification_rule`:** names at least two metrics. The engine asks only when a term
+     maps to several metrics; a persona default can still resolve it (P-04), which is
+     existing behaviour.
+
+   Every fix carries a golden case. It joins the adopter corpus when the fix activates.
+3. **Regression guard (V04).**
+   - **Sandbox:** approval copies the metadata store (online backup) and opens a second
+     engine on the copy with the answer cache off. It replays the active corpus before and
+     after applying the fix there, then deletes the copy.
+   - **Activation:** the fix activates live only with no regression, its own case passing,
+     no new confident-wrong case and, for `metric_version`, passing golden tests. Otherwise
+     it is `blocked` and nothing changes.
+   - **Four-eyes:** on by default (`improvement.four_eyes`); the approver must not be the
+     proposer (SEC2-14). Feedback never promotes anything by itself.
+4. **Feedback provenance (V01).**
+   - **Linked:** each rating is linked to the answer's question, route, IR shape and hash,
+     metrics and the asker's identity (roles, org units), so a fix's golden case is asked as
+     that user.
+   - **Unanswered answers too:** they offered a feedback action that the engine then
+     refused. They are now registered.
+   - **Retention:** ownership and provenance are still in memory, for the last 256 answers
+     (ADR-048).
+5. **Drift (ACC-M19, IF-SYS-111-V04).**
+   - **Run:** `insightflow corpus replay` (schedule weekly) replays in a sandbox, and exits
+     2 on any alert.
+   - **Alerts:** an accuracy drop above `max_drop_pts`, a new confident-wrong case, or an
+     ECE above `ece_limit` (judged only with at least 20 cases).
+   - **Re-fit:** `--refit` fits and installs a new calibration on calibration drift.
+   - **Bootstrap:** the adopter corpus starts empty and grows with fixes and owner-added
+     cases (`corpus add` keeps a case active only if it passes now).
+6. **Schema impact (ACC-M20).**
+   - **When:** after a discovery that creates a new snapshot.
+   - **What is quarantined:** metrics that read a removed or retyped column (directly or
+     through the metrics they are built from), the verified queries that use them, and the
+     corpus cases that name them.
+   - **Effect:** quarantined metrics leave the approved set, so answers become uncertified.
+   - **Release:** a metric needs golden tests and certification again; a verified query
+     needs re-approval; a case needs `corpus revalidate`.
+   - **Known gap:** the answer says "uncertified" generically rather than naming the schema
+     change.
+7. **Browser extracts are typed CSV, not Parquet (deviation from IF-SYS-116-V01; needs
+   sign-off).**
+   - **Why:** DuckDB-WASM 1.32.0 (the latest non-dev npm release) has no built-in Parquet
+     reader; it downloads the Parquet extension from `extensions.duckdb.org` at run time.
+     The test's request guard caught this, and blocking that download made the engine trap
+     with "function signature mismatch". Self-hosting the extension would mean vendoring a
+     binary that is not distributed through npm.
+   - **Format:** typed CSV, read by DuckDB's core CSV reader with the column types in the
+     signed manifest, every value quoted and `\N` as NULL. It round-trips exactly,
+     including empty strings and a literal `\N`.
+   - **Engine:** the browser engine also turns extension autoload and autoinstall off.
+   - **The rest of the contract holds:** Ed25519 signature (public key only in the
+     browser), expiry, size cap and per-file SHA-256.
+   - **Parquet later:** an option if a host self-hosts the extension.
+8. **Browser engine scope (IF-SYS-116-V02 partial; needs sign-off).**
+   - **Answering:** the browser answers only the questions compiled into the extract, by
+     running the server-compiled, policy-scoped DuckDB SQL with parameters bound as typed
+     literals. Question understanding does not run in the browser; that would mean porting
+     the Python parser, or Pyodide.
+   - **Parity:** measured on those questions. Only single metric queries are extracted;
+     comparisons, drivers and documents stay server-side and are listed under `skipped`.
+9. **Row scope before the data leaves (SEC2-12).**
+   - **Filtering:** each extracted table is filtered through the model's many-to-one joins
+     to the principal's scoping key. Lookup tables keep only rows referenced by
+     already-filtered tables; a table that cannot be scoped is refused.
+   - **Columns:** only columns the queries read, plus join keys towards exported tables,
+     are shipped. Customer names and foreign keys to unexported tables never leave.
+10. **Studio (T3).**
+    - **Implementation:** server-rendered pages on the existing Starlette extra; no
+      client-side script except the optional `<insight-ask>` bundle.
+    - **Access:** loopback bind only, a Host-header check against DNS rebinding, a session
+      token printed at start-up (HttpOnly, SameSite=Strict cookie), CSRF tokens plus a
+      same-origin `Origin` check.
+    - **Referrer policy:** `same-origin`. With `no-referrer`, Chromium sends `Origin: null`
+      on form posts, so every Studio form was refused until the Playwright test caught it.
+11. **Two harness lessons.**
+    - **Request interception:** Playwright's interception breaks DuckDB-WASM's worker
+      instantiation, so the browser tests observe requests and CSP violations instead.
+    - **VQL and L0:** verified-query matching does not run for questions classified out of
+      scope (L0). A verified-query fix can rescue a phrasing the parser reads wrongly, but
+      not one it rejects outright; the existing abstain-first behaviour is kept.
+
+## ADR-052 — PostgreSQL and MySQL connectors (M20)
+
+**Status:** accepted. Item 7 needs sign-off.
+
+1. **Drivers.** pg8000 (BSD-3-Clause) for PostgreSQL and PyMySQL (MIT) for MySQL. Both are
+   pure Python, in the `[postgres]` and `[mysql]` extras, and gated by `make licences`.
+   psycopg (LGPL-3.0), mysqlclient (GPL-2.0) and mysql-connector-python (GPL-2.0 + FOSS
+   exception) are outside the allow-list.
+2. **Read-only in two layers, even with a write-capable credential.**
+   - **PostgreSQL:** the session sets `default_transaction_read_only = on`, and every
+     statement runs inside `BEGIN READ ONLY … ROLLBACK`.
+   - **MySQL:** the session sets `SET SESSION TRANSACTION READ ONLY`, and every statement
+     runs in `START TRANSACTION READ ONLY`.
+   - **Gateway:** the compiler's safety gateway still refuses anything but `SELECT`.
+   - **Privilege report:** `check_privileges` reports a write-capable credential as a
+     warning with remediation (grant `SELECT` only).
+3. **Deadlines and cancellation at the server.**
+   - **PostgreSQL deadline:** `SET LOCAL statement_timeout`.
+   - **MySQL deadline:** `max_execution_time`, plus a timer backstop that sends
+     `KILL QUERY`. It covers statements that wait on locks, where `max_execution_time`
+     does not apply.
+   - **Cancel:** `pg_cancel_backend(pid)` or `KILL QUERY <thread>` from a second connection.
+   - **Error codes:** SQLSTATE or errno maps to stable codes (`IF-EXEC-TIMEOUT`,
+     `-CANCELLED`, `-READONLY`, `-PERMISSION`, `-SCHEMA`, `-BUSY`, `IF-SOURCE-UNAVAILABLE`).
+     The raw message stays in `internal` (redacted logs only).
+4. **Reconnect after an outage.** A connection error marks the session broken. The next call
+   reconnects once and re-applies the read-only session settings. If that fails, it returns
+   `IF-SOURCE-UNAVAILABLE` (retryable). Measured in `tests/fault/test_server_faults.py`.
+5. **Introspection reads `pg_constraint`.** `information_schema.table_constraints` hides
+   primary and foreign keys from a SELECT-only role (it shows only tables the role owns).
+6. **Dialect fixes found by running the 12 packs' golden tests on real servers.**
+   - **Integer division:** MySQL `/` on DECIMAL keeps 4 fractional digits. `render()` casts
+     every division numerator to `DOUBLE`, and `duration` uses `TIMESTAMPDIFF(MICROSECOND)`.
+   - **Ambiguous ORDER BY:** in the key-CTE path, MySQL rejects an ambiguous `ORDER BY`
+     (1052), so sort keys are qualified (`k.<col>`).
+   - **Gateway allow-list:** extended with the date nodes the two dialects emit.
+7. **Compatibility scope (needs sign-off).**
+   - **Measured:** PostgreSQL 14.21 and 18.3, and MySQL 9.5.0, on loopback, 819/819 golden
+     metric tests for each (`docs/compatibility.md`, `make compat`).
+   - **Not measured:** PostgreSQL 15–17 and MySQL 8.0/8.4 are expected to work but are not
+     installed here. MySQL older than 8.0.17 is not supported (`CAST(… AS DOUBLE)`).
+     MariaDB is not covered.
+8. **Credentials by reference.** A DSN can be `env:VAR` or `secretfile:PATH` (a mounted
+   secret, re-read on reload or SIGHUP; ADR-053 item 6). Only the reference is ever persisted
+   or logged.
+
+## ADR-053 — Hardening: fault policy, release dry run, smoke budget, operations (M20)
+
+**Status:** accepted. Items 4, 5 and 8 need sign-off.
+
+1. **Faults are injected for real.**
+   - **What is injected:**
+     - `SIGKILL` of a worker process in the middle of writes and in the middle of a
+       migration;
+     - random bytes over store pages, a truncated store, an overwritten header;
+     - a corrupt or truncated answer-cache file;
+     - a source file that disappears or turns to garbage;
+     - a database server killed mid-session, then restarted;
+     - a table lock held by another session.
+   - **Durability claim:** every write acknowledged before a crash survives it. The
+     workload prints a request id only after `ask` and `record_feedback` return, and each
+     printed id must be in the audit log and the feedback table afterwards.
+2. **Metadata store corruption is refused, never repaired in place.**
+   - **On open:** a store that fails `quick_check` raises `IF-STORE-CORRUPT`, and the
+     message names the fix.
+   - **The fix:** `insightflow restore --from <backup>`. It checks the backup with
+     `integrity_check` and `schema_migrations`, moves the damaged file and its WAL aside as
+     `.corrupt-<time>` (never deletes them), and copies the backup in with SQLite's backup
+     API.
+   - **Why not repair automatically:** the store holds approvals and the audit chain, and a
+     silent repair could lose either.
+3. **The answer cache is disposable.**
+   - **Unreadable file:** an answer-cache file DuckDB cannot open is moved aside and
+     recreated; if that also fails, the cache is disabled for the process.
+   - **Runtime errors and damaged entries:** a read or write error at run time is a miss
+     and is counted (`insightflow_answer_cache_errors_total`). A damaged entry (bad JSON, or
+     JSON that no longer fits the response contract) is deleted and answered fresh. A
+     cache problem never fails an answer.
+4. **A connector that cannot be created (source file gone, server down at first use) is a
+   source failure, not an internal error (needs sign-off).** The asker sees "The data source
+   could not answer this query." and the metric `insightflow_source_errors_total{code}` counts
+   it. Before M20 this surfaced as the generic last-resort message.
+5. **Release dry run, without new tools (needs sign-off).**
+   - **Reproducible build:** `make release-dry-run` builds the wheel and sdist twice with
+     `SOURCE_DATE_EPOCH` set to the last commit time and fails unless both are
+     byte-identical.
+   - **Clean install:** it installs the wheel into a fresh venv from `uv.lock` (offline,
+     runtime dependencies only) and runs `doctor --zero-cost` there.
+   - **SBOM:** CycloneDX 1.5, generated by our own script from `uv.lock` and
+     `pnpm-lock.yaml`. No SBOM tool is added as a dependency. Components are scoped
+     `required`, `optional` (extras and npm optionalDependencies) or `excluded` (dev).
+   - **Gates:** licences come from the two licence gates, and both must pass.
+   - **Platform-only npm optionals:** npm optionalDependencies that npm skips on this
+     platform, so pnpm cannot report them (today
+     `@rollup/rollup-linux-x64-gnu`, via vega-tooltip), are listed in `release.json` as
+     unverified rather than hidden.
+   - **Signing:** nothing is signed. A dry run has no release key; signing is a maintainer
+     step.
+   - **Schema validation:** the SBOM is not validated against the CycloneDX JSON schema,
+     which would have to be vendored.
+6. **Operations.**
+   - **ZC-OPS-03 (metrics):** a stdlib Prometheus text registry. `GET /v1/metrics` exists
+     on the sidecar only with `observability.metrics_endpoint: true` and refuses browsers.
+     Labels are a closed low-cardinality set (status, route, error code). Tenant, user,
+     question and SQL never become labels. `observability.metrics_bind` is not used: the
+     endpoint shares the sidecar's loopback bind.
+   - **ZC-OPS-05 (rotation):** `client.reload_secrets()` and SIGHUP on the sidecar
+     re-read the config and `secretfile:` credentials. Connectors reconnect lazily, and a
+     failed reload keeps the old config.
+   - **ZC-OPS-08 (bugreport):** `insightflow bugreport` writes a 0600 zip containing
+     versions, the redacted config, store health with row counts only, audit-chain status
+     and cache health. It never contains data, questions, ids, payloads or the home path,
+     and nothing is uploaded.
+7. **Not done in M20.**
+   - **ZC-OPS-04:** the alerting webhook. Alerts are log-level, and the host scrapes the
+     metrics endpoint.
+   - **ZC-OPS-07:** idle-window and CPU-capped index refresh.
+   - **SEC2-06:** differencing heuristics.
+   - **SEC2-10:** export permission separate from view, watermarking.
+8. **Profile S smoke is measured on this host, not on profile S hardware (needs
+   sign-off).**
+   - **Method:** `make smoke` runs T1–T4 as separate processes and checks peak RSS
+     (`wait4`) ≤ 1 GB and warm L1–L4 p95 ≤ 1.5 s, with in-process SQLite (DB time
+     included), the cache off and models off.
+   - **CPU limit:** enforced with `taskset` on Linux only. On macOS the report says it
+     was not enforced.
+   - **Still open:** a real 2 vCPU / 1 GB run is still owed.
+9. **Observed once, not reproduced.** The first run of `tests/fault/test_server_faults.py`
+   passed all 6 tests in 33 s but the process then stayed alive about 10 minutes, with a
+   PostgreSQL test server still running. Repeated runs exit in about 33 s. The cause is
+   unknown; see PROGRESS "Known failures".

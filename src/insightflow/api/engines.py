@@ -117,7 +117,7 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
         actions=(Action(type="feedback", label="Was this helpful?"),),
     )
     svc._remember(
-        p.request_id,
+        p,
         {
             "retrieval": retrieval,
             "citations": ans.citations,
@@ -127,6 +127,10 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
                 "persona": p.persona,
                 "coverage": retrieval.top.coverage if retrieval.top else 0,
             },
+        },
+        {
+            "steps": ["A. Search the documents you may read and quote only the passages cited."],
+            "metrics": [],
         },
     )
     return resp
@@ -288,7 +292,7 @@ def _agent_response(svc: AskService, p: Plan, out: Outcome, tools: Tools) -> Ask
         update={"cost": resp.cost.model_copy(update={"queries": len(tools.queries)})}
     )
     svc._remember(
-        p.request_id,
+        p,
         {
             "evidence": ev,
             "claims_short": short_check,
@@ -309,6 +313,14 @@ def _agent_response(svc: AskService, p: Plan, out: Outcome, tools: Tools) -> Ask
             },
             "checks": [],
             "language": "en",
+        },
+        {
+            "steps": [
+                f"A. Run the {out.template.replace('_', ' ')} analysis: every step is a "
+                "governed metric query under your access, and every number in the answer "
+                "comes from one of them."
+            ],
+            "metrics": [],
         },
     )
     return resp

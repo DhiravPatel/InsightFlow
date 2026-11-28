@@ -1,5 +1,5 @@
-"""Connector contract and built-in connectors (ADR-008). Order: SQLite, DuckDB, then
-PostgreSQL and MySQL in milestone M20."""
+"""Connector contract and built-in connectors (ADR-008, ADR-052): SQLite, DuckDB, and
+PostgreSQL and MySQL through the ``[postgres]`` / ``[mysql]`` extras."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from insightflow.errors import ConnectorError
 def create_connector(
     cfg: ConnectorConfig, *, base_dir: Path | None = None, max_memory_mb: int = 1024
 ) -> Connector:
-    """Build a connector from config. Postgres/MySQL are not available yet (PLAN M20)."""
+    """Build a connector from config."""
     path = resolve_dsn(cfg.dsn, base_dir)
     if cfg.kind == "sqlite":
         from insightflow.catalog.connectors.sqlite import SQLiteConnector
@@ -41,9 +41,28 @@ def create_connector(
         from insightflow.catalog.connectors.duckdb import DuckDBConnector
 
         return DuckDBConnector(cfg.id, path, max_memory_mb=max_memory_mb)
+    if cfg.kind in ("postgres", "mysql"):
+        extra = cfg.kind
+        try:
+            if cfg.kind == "postgres":
+                import pg8000  # noqa: F401
+
+                from insightflow.catalog.connectors.postgres import PostgresConnector
+
+                return PostgresConnector(cfg.id, path)
+            import pymysql  # noqa: F401
+
+            from insightflow.catalog.connectors.mysql import MySQLConnector
+
+            return MySQLConnector(cfg.id, path)
+        except ImportError:
+            raise ConnectorError(
+                f"the {cfg.kind} connector needs the [{extra}] extra "
+                f"(pip install 'insightflow[{extra}]')",
+                code="IF-CONN-UNSUPPORTED",
+            ) from None
     raise ConnectorError(
-        f"connector kind {cfg.kind!r} is not implemented yet (docs/PLAN.md M20)",
-        code="IF-CONN-UNSUPPORTED",
+        f"connector kind {cfg.kind!r} is not supported", code="IF-CONN-UNSUPPORTED"
     )
 
 

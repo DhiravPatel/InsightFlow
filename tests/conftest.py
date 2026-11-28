@@ -221,6 +221,19 @@ def rst_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
 
 
 @pytest.fixture(scope="session")
+def kit_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
+    """A separate RST pack environment for the integration-kit suites (sidecar, adapters,
+    MCP, digests, UI support). They warm the answer cache and record feedback on purpose,
+    so they must not share state with the suites that assert on routes (cache vs semantic)."""
+    from insightflow.eval.environment import build
+    from insightflow.packs import load_pack
+
+    env = build(load_pack("rst"), tmp_path_factory.mktemp("pack_rst_kit"))
+    yield env
+    env.close()
+
+
+@pytest.fixture(scope="session")
 def rtl_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
     from insightflow.eval.environment import build
     from insightflow.packs import load_pack
@@ -258,3 +271,40 @@ def fin_pack_env(tmp_path_factory: pytest.TempPathFactory) -> _Iterator[Any]:
     env = build(load_pack("fin"), tmp_path_factory.mktemp("pack_fin"))
     yield env
     env.close()
+
+
+# --- Phase 10: throwaway database servers for the PostgreSQL / MySQL connectors -----------
+
+
+@pytest.fixture(scope="session")
+def server_matrix() -> _Iterator[dict[str, Any]]:
+    """Every locally installed server: PostgreSQL majors and MySQL. Started lazily on first
+    use, stopped at the end of the session. Empty when none is installed (suites skip)."""
+    from contextlib import ExitStack
+
+    from tests import servers
+
+    started: dict[str, Any] = {}
+    stack = ExitStack()
+
+    def get(name: str) -> Any:
+        if name not in started:
+            if name.startswith("postgres"):
+                bin_dir = next(
+                    p
+                    for p in servers.postgres_versions()
+                    if p.parent.name.endswith(name.split("-")[1]) or name == "postgres-path"
+                )
+                started[name] = stack.enter_context(servers.postgres(bin_dir))
+            else:
+                started[name] = stack.enter_context(servers.mysql())
+        return started[name]
+
+    names = [
+        f"postgres-{p.parent.name.split('@')[-1]}" if "@" in p.parent.name else "postgres-path"
+        for p in servers.postgres_versions()
+    ]
+    if servers._which("mysqld"):
+        names.append("mysql")
+    yield {"names": names, "get": get}
+    stack.close()

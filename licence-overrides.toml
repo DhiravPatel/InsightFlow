@@ -43,3 +43,9 @@ name = "scipy"
 licence = "BSD-3-Clause"
 reason = "lock fork; installed scipy 1.18.1 classifier 'BSD License' with BSD-3-Clause LICENSE.txt; the 1.17.1 fork is metadata-verified by the Python 3.11 CI licence job"
 reviewed = "2026-11-26"
+
+[[override]]
+name = "django"
+licence = "BSD-3-Clause"
+reason = "uv.lock forks by Python version: 5.2.19 (Python 3.11) and 6.1.3 (>=3.12). Only one can be installed per environment; PyPI license_expression for both is BSD-3-Clause (checked on pypi.org JSON API). Optional [django] extra only."
+reviewed = "2026-11-27"

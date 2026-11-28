@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 6 (all 12 Part XVI domain packs; 10 of them declarative YAML packs).**
+**Status: Phase 10 (M20: hardening: PostgreSQL and MySQL connectors, fault injection, release dry run, operations).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -32,7 +32,68 @@ Phase 4 adds:
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
 
-Phase 6 adds ten more domain packs (e-commerce, SaaS, finance, CRM, inventory, HR, marketing,
+Phase 10 hardens it for production:
+
+- **PostgreSQL and MySQL** connectors (`[postgres]` = pg8000, `[mysql]` = PyMySQL, both
+  pure Python and permissively licensed). They are read-only even with a write-capable
+  credential, enforce deadlines and cancellation at the server, and reconnect after an
+  outage. All 12 packs' golden tests pass on PostgreSQL 14 and 18 and MySQL 9.5
+  ([docs/compatibility.md](docs/compatibility.md)).
+- **Fault injection** (`make fault`): processes killed mid-write and mid-migration, a
+  corrupt store (refused, then `insightflow restore`), a corrupt answer cache (rebuilt), a
+  source outage (clean failure, then automatic recovery) and stuck queries (ended by the
+  deadline).
+- **Release dry run** (`make release-dry-run`): reproducible wheel and sdist, CycloneDX
+  SBOM, licence reports, zero-cost attestation and SHA256SUMS, all built offline.
+- **Operations** ([docs/guides/operations.md](docs/guides/operations.md)): an opt-in
+  Prometheus `/v1/metrics`, credential rotation on SIGHUP or `client.reload_secrets()` with
+  `secretfile:` DSNs, and `insightflow bugreport` (a redacted bundle). T1–T4 smoke tests
+  run against the profile S budget ([docs/eval/smoke-profile-s.md](docs/eval/smoke-profile-s.md)).
+
+Phase 9 added the improvement loop and the last two topologies:
+
+- **Feedback → fix.** Thumbs-down feedback is clustered by question shape, metric and reason
+  (`insightflow feedback triage`, or Studio). Owners propose a fix: a synonym, value alias,
+  verified query, versioned metric definition or clarification rule. Another owner
+  approves it, and the fix activates only if a replay of the adopter corpus shows no
+  regression.
+- **Drift and schema changes.** `insightflow corpus replay` (weekly) alerts on accuracy
+  drops, new confident-wrong answers and calibration drift. A rediscovery that removes or
+  retypes columns quarantines the affected metrics, verified queries and cases.
+- **Studio** (`insightflow studio`, loopback only) reviews metrics, feedback, fixes and
+  drift, and can ask.
+- **Browser-only profile** ([packages/browser](packages/browser/README.md)): signed,
+  expiring, pre-filtered extracts answered in DuckDB-WASM with no server calls.
+
+Phase 8 completed the one-day adoption path (XIII.2; measured in
+[docs/eval/adoption-path.md](docs/eval/adoption-path.md)):
+
+- `insightflow init` (zero-cost project skeleton) and `insightflow suggest --pack rst` (draft
+  model from a domain pack, mapped onto your discovered tables).
+- Browser routes for `<insight-ask>` in FastAPI (`integrations.fastapi.router`), Flask
+  (`integrations.flask.blueprint`), Django (`integrations.django.urlpatterns`), Node
+  (`createAskHandler`) and PHP (`InsightFlow\Endpoint`), all with the same behaviour.
+- `insightflow openapi` (OpenAPI 3.1 for the sidecar), `insightflow mcp serve` (stdio MCP for
+  local assistants), and scheduled digests (`insightflow run-job --due`) delivered to a file,
+  a host webhook or the host mail relay. Each digest is computed under its recipient's own
+  access.
+- [packages/php](packages/php/README.md): dependency-free PHP client;
+  [examples/](examples/shared/README.md): FastAPI, Node and PHP host apps.
+
+Phase 7 added the drop-in UI path (XIII.2 step 8):
+
+- **Sidecar** for non-Python backends: `IF_SIDECAR_SECRET=... insightflow sidecar --config
+  insightflow.yaml` serves the same response contract over loopback, with identity only from a
+  short-lived signed context token.
+- **`@insightflow/sdk`** (Node >= 20, no runtime dependencies): typed and validated contract,
+  token signing, streaming, and `createAskHandler` to mount a browser-facing route in Express or
+  Next.js. See [packages/sdk-ts/README.md](packages/sdk-ts/README.md).
+- **`@insightflow/ui`**: `<InsightAsk>` for React and `<insight-ask>` as a Web Component, with
+  KPI cards, charts with a table toggle, sources, clarification chips, "how calculated" and
+  feedback. Localizable (en, hi), RTL, keyboard and WCAG 2.2 AA checked, themable, no CDN.
+  See [packages/ui/README.md](packages/ui/README.md).
+
+Phase 6 added ten more domain packs (e-commerce, SaaS, finance, CRM, inventory, HR, marketing,
 support, manufacturing, logistics), each YAML only and checked by golden metric tests against a
 pure-Python reference; point-in-time metrics (MRR, balances, headcount) and their trends.
 
@@ -54,6 +115,15 @@ make test-offline   # pytest with outbound network blocked at the OS level
 make licences       # ZC-01 licence gate over uv.lock
 make doctor         # zero-cost attestation
 make eval           # golden corpus (RST + RTL) offline; fails on regressions (EV-05)
+make ts-install ts-test   # TypeScript SDK + UI: node tests, bundle check, Playwright + axe
+make ts-licences    # ZC-01 licence gate over the pnpm workspace
+make contract-check # TS contract (schema, types, fixtures, OpenAPI) matches the pydantic models
+make php-test       # PHP client unit tests
+make adoption       # run and time the XIII.2 adoption path on three example hosts
+make fault          # fault-injection suite (crash, migration kill, corruption, outages)
+make compat         # connector compatibility matrix on local PostgreSQL / MySQL servers
+make smoke          # T1-T4 smoke tests against the profile S budget
+make release-dry-run  # dist/release: wheel, sdist, SBOM, licences, attestation, SHA256SUMS
 ```
 
 Operator CLI (see `insightflow --help`):
@@ -69,6 +139,9 @@ insightflow index-values --config insightflow.yaml --source pos --user gov --rol
 insightflow ask         --config insightflow.yaml --user u1 --role store_manager "orders by outlet last week"
 insightflow explain     --config insightflow.yaml --user u1 --role store_manager "why did sales drop"
 insightflow audit-verify --config insightflow.yaml
+insightflow backup      --config insightflow.yaml --dest /backups/catalog.db
+insightflow restore     --config insightflow.yaml --from /backups/catalog.db   # stop hosts first
+insightflow bugreport   --config insightflow.yaml --out bugreport.zip          # redacted, local
 insightflow documents ingest ./docs/sop --config insightflow.yaml --user gov --role governance \
     --remove-missing                                              # index SOPs / policies / targets
 insightflow documents list --config insightflow.yaml --user gov --role governance

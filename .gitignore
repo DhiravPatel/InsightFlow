@@ -12,3 +12,8 @@ node_modules/
 .insightflow/
 zero-cost-attestation.json
 .DS_Store
+packages/ui/dist-test/
+packages/ui/test-results/
+playwright-report/
+packages/browser/test/fixture/
+packages/browser/test-results/

@@ -1,0 +1,1628 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "InsightFlow sidecar",
+    "version": "2.0",
+    "summary": "Governed answers over your business data (response contract 2.0).",
+    "description": "Sidecar mode (Topology T2). Listens on loopback or a Unix socket only and must never be exposed to browsers: requests that carry an Origin header are refused. Identity comes only from the bearer context token (HS256 JWS signed with the shared IF_SIDECAR_SECRET; claims sub, tenant_id, roles, org_unit_ids, persona, attributes, locale, timezone, can_view_sql, grants_valid_until, iat, exp <= iat + 900, aud = insightflow-sidecar).",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8765",
+      "description": "loopback sidecar"
+    }
+  ],
+  "security": [
+    {
+      "contextToken": []
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness and contract version",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ask": {
+      "post": {
+        "operationId": "ask",
+        "summary": "Answer a question for the token's principal",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response contract 2.0. Denials, clarifications and abstentions are 200 with the matching status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Admission control (IF-EXEC-ADMISSION-RATE, -BUSY, -BUDGET, -COST).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error (IF-INTERNAL); details are only in the sidecar's redacted logs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ask/stream": {
+      "post": {
+        "operationId": "askStream",
+        "summary": "Answer as a Server-Sent Events stream (IX.11 order)",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Events: accepted, understanding, route, (clarification | plan), query_started*, kpis, chart, narrative_delta*, claims_verified, then done (data: {\"response\": AskResponse}) or error (data: Error.error).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/explain": {
+      "post": {
+        "operationId": "explain",
+        "summary": "Routing explanation; executes nothing",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Route, rule and signals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Explanation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error (IF-INTERNAL); details are only in the sidecar's redacted logs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/suggestions": {
+      "get": {
+        "operationId": "suggestions",
+        "summary": "Policy-filtered verified questions and persona KPIs",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error (IF-INTERNAL); details are only in the sidecar's redacted logs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/answers/{request_id}/how": {
+      "get": {
+        "operationId": "howCalculated",
+        "summary": "An answer's calculation in plain words (owner only, no SQL)",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Steps and metric definitions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HowCalculated"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/answers/{request_id}/feedback": {
+      "post": {
+        "operationId": "feedback",
+        "summary": "Rate an answer (owner only)",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackRecorded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Action": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "drill",
+              "export",
+              "schedule",
+              "promote_to_metric",
+              "feedback"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dimension"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Action",
+        "type": "object"
+      },
+      "ClarificationBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "enum": [
+              "metric",
+              "entity",
+              "time",
+              "scope"
+            ],
+            "title": "Slot",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "minItems": 1,
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slot",
+          "options"
+        ],
+        "title": "ClarificationBlock",
+        "type": "object"
+      },
+      "Confidence": {
+        "additionalProperties": false,
+        "properties": {
+          "score": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Score",
+            "type": "number"
+          },
+          "band": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "calibrated": {
+            "default": false,
+            "title": "Calibrated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "score",
+          "band"
+        ],
+        "title": "Confidence",
+        "type": "object"
+      },
+      "Cost": {
+        "additionalProperties": false,
+        "properties": {
+          "queries": {
+            "default": 0,
+            "title": "Queries",
+            "type": "integer"
+          },
+          "rows_scanned_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rows Scanned Estimate"
+          },
+          "model_tier_used": {
+            "default": 0,
+            "title": "Model Tier Used",
+            "type": "integer"
+          },
+          "tokens_local": {
+            "default": 0,
+            "title": "Tokens Local",
+            "type": "integer"
+          },
+          "paid_calls": {
+            "default": 0,
+            "title": "Paid Calls",
+            "type": "integer"
+          }
+        },
+        "title": "Cost",
+        "type": "object"
+      },
+      "DataBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "rows": {
+            "default": [],
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "row_count": {
+            "default": 0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "title": "DataBlock",
+        "type": "object"
+      },
+      "KPI": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unit"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Currency"
+          },
+          "delta": {
+            "default": null,
+            "title": "Delta"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Delta Pct"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Period"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "metric_id"
+        ],
+        "title": "KPI",
+        "type": "object"
+      },
+      "ModelInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "tier": {
+            "default": 0,
+            "title": "Tier",
+            "type": "integer"
+          },
+          "provider": {
+            "default": "none",
+            "title": "Provider",
+            "type": "string"
+          },
+          "remote": {
+            "default": false,
+            "title": "Remote",
+            "type": "boolean"
+          }
+        },
+        "title": "ModelInfo",
+        "type": "object"
+      },
+      "Narrative": {
+        "additionalProperties": false,
+        "properties": {
+          "short": {
+            "maxLength": 280,
+            "title": "Short",
+            "type": "string"
+          },
+          "full": {
+            "default": "",
+            "title": "Full",
+            "type": "string"
+          }
+        },
+        "required": [
+          "short"
+        ],
+        "title": "Narrative",
+        "type": "object"
+      },
+      "Provenance": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "query_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Query Ids",
+            "type": "array"
+          },
+          "ir_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ir Hash"
+          },
+          "ir_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ir Version"
+          },
+          "metric_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Metric Versions",
+            "type": "object"
+          },
+          "source_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "policy_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Policy Version"
+          },
+          "policy_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Policy Fingerprint"
+          },
+          "hierarchy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hierarchy Version"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Level"
+          },
+          "routing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Routing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelInfo"
+          },
+          "timings_ms": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Timings Ms",
+            "type": "object"
+          },
+          "cache_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cache Key"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "Provenance",
+        "type": "object"
+      },
+      "Routing": {
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "enum": [
+              "cache",
+              "verified_query",
+              "semantic",
+              "table_sql",
+              "rag",
+              "agentic",
+              "clarify",
+              "abstain",
+              "deny"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "signals": {
+            "additionalProperties": true,
+            "title": "Signals",
+            "type": "object"
+          },
+          "alternatives": {
+            "default": [],
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "fallbacks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallbacks",
+            "type": "array"
+          },
+          "deciding_signal": {
+            "default": "",
+            "title": "Deciding Signal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "rule",
+          "signals"
+        ],
+        "title": "Routing",
+        "type": "object"
+      },
+      "SQLText": {
+        "additionalProperties": false,
+        "properties": {
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "params_redacted": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Params Redacted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dialect",
+          "text"
+        ],
+        "title": "SQLText",
+        "type": "object"
+      },
+      "AskResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {
+            "const": "2.0",
+            "default": "2.0",
+            "title": "Contract Version",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "answered",
+              "needs_clarification",
+              "denied",
+              "unsupported",
+              "partial",
+              "failed",
+              "abstained"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "L0",
+                  "L1",
+                  "L2",
+                  "L3",
+                  "L4",
+                  "L5",
+                  "L6",
+                  "L7",
+                  "L8"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Level"
+          },
+          "route": {
+            "enum": [
+              "cache",
+              "verified_query",
+              "semantic",
+              "table_sql",
+              "rag",
+              "agentic",
+              "clarify",
+              "abstain",
+              "deny"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "certified": {
+            "default": false,
+            "title": "Certified",
+            "type": "boolean"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "answer": {
+            "default": "",
+            "title": "Answer",
+            "type": "string"
+          },
+          "narrative": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Narrative"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "kpis": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KPI"
+            },
+            "title": "Kpis",
+            "type": "array"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataBlock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "visualizations": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Visualizations",
+            "type": "array"
+          },
+          "drivers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Drivers",
+            "type": "array"
+          },
+          "forecast": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Forecast"
+          },
+          "citations": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Provenance"
+          },
+          "assumptions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "limitations": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "follow_up_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Follow Up Questions",
+            "type": "array"
+          },
+          "sql": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SQLText"
+            },
+            "title": "Sql",
+            "type": "array"
+          },
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "clarification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClarificationBlock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost"
+          }
+        },
+        "required": [
+          "request_id",
+          "status",
+          "route",
+          "provenance"
+        ],
+        "title": "AskResponse",
+        "type": "object"
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^IF-[A-Z0-9-]+$"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "source_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          }
+        }
+      },
+      "Suggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "kind",
+          "metric_ids"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "verified_query",
+              "kpi"
+            ]
+          },
+          "metric_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SuggestionsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "suggestions"
+        ],
+        "properties": {
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            }
+          }
+        }
+      },
+      "HowCalculated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "steps",
+          "metrics"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label",
+                "version",
+                "definition"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "definition": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FeedbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rating"
+        ],
+        "properties": {
+          "rating": {
+            "enum": [
+              "up",
+              "down"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "wrong_number",
+              "wrong_metric",
+              "wrong_scope",
+              "wrong_period",
+              "unclear",
+              "slow",
+              "other"
+            ]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "FeedbackRecorded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recorded"
+        ],
+        "properties": {
+          "recorded": {
+            "const": true
+          }
+        }
+      },
+      "Explanation": {
+        "type": "object",
+        "description": "Routing explanation (IF-SYS-099-V08): route, rule, deciding signal, alternatives, signals, level, normalized question, assumptions.",
+        "required": [
+          "route",
+          "rule",
+          "status",
+          "signals"
+        ],
+        "properties": {
+          "route": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "deciding_signal": {
+            "type": "string"
+          },
+          "signals": {
+            "type": "object"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "contract_version"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "contract_version": {
+            "const": "2.0"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "contextToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT (HS256 only, lifetime <= 900 s)"
+      }
+    }
+  }
+}

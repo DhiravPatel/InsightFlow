@@ -22,6 +22,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from insightflow.api.ask import AskService
 from insightflow.api.response import AskResponse
 from insightflow.audit.log import AuditEvent, AuditLog
@@ -49,11 +51,12 @@ from insightflow.execute.coordinator import Admission
 from insightflow.ir.document import IRDocument, parse_document
 from insightflow.normalize.normalizer import load_lexicon
 from insightflow.obs.logging import get_logger, operation
-from insightflow.policy.engine import PolicyEngine
+from insightflow.obs.metrics import Registry
+from insightflow.policy.engine import PolicyDecision, PolicyEngine
 from insightflow.rag.service import DocumentService, SyncReport
 from insightflow.rag.store import DocumentStore
 from insightflow.semantic.lint import ResolvedModel
-from insightflow.semantic.loader import load_model_file, load_model_text
+from insightflow.semantic.loader import load_model_text, parse_model
 from insightflow.semantic.model import Metric
 from insightflow.valueindex.index import ValueIndex
 from insightflow.verify.metric_tests import (
@@ -79,6 +82,8 @@ class DiscoveryResult:
     version: int
     created: bool
     snapshot: CatalogSnapshot
+    #: Schema-change impact when this discovery replaced an earlier snapshot (ACC-M20).
+    impact: dict[str, Any] | None = None
 
 
 class InsightFlow:
@@ -93,9 +98,24 @@ class InsightFlow:
         self._docs: DocumentService | None = None
         self._cache: AnswerCache | None = None
         self._audit: AuditLog | None = None
+        #: tenant -> metric id -> the versioned definition recorded for it (ADR-051).
+        self._definitions: dict[str, dict[str, dict[str, Any]]] = {}
         self._values: ValueIndex | None = None
         self._vql: VerifiedQueryLibrary | None = None
         self._policy: PolicyEngine | None = None
+        #: ZC-OPS-03: process-local metrics; survive reload(). Rendered by the sidecar.
+        self.metrics = Registry()
+        from insightflow import __version__
+
+        self.metrics.gauge("insightflow_build_info", lambda: [((("version", __version__),), 1.0)])
+        self.metrics.gauge(
+            "insightflow_answer_cache_bytes",
+            lambda: [((), float(self._cache.size_bytes()))] if self._cache is not None else [],
+        )
+        self.metrics.gauge(
+            "insightflow_answer_cache_errors_total",
+            lambda: [((), float(self._cache.errors))] if self._cache is not None else [],
+        )
 
     # -- construction / lifecycle -----------------------------------------------------
 
@@ -202,6 +222,7 @@ class InsightFlow:
             approved_for=store.approved_metric_versions,
             documents=self._docs,
             models=registry,
+            metrics=self.metrics,
         )
         latest = store.latest_calibration("*")
         if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active
@@ -255,6 +276,12 @@ class InsightFlow:
             except Exception:  # noqa: S112 - closing is best effort
                 continue
         self._connectors.clear()
+
+    def reload_secrets(self) -> None:
+        """ZC-OPS-05: re-read connector credentials (the config and the environment variables
+        it names) without a restart. Connectors reconnect lazily on next use. Same as
+        :meth:`reload`; the sidecar calls it on SIGHUP."""
+        self.reload()
 
     def reload(self) -> None:
         """Re-read the config file (ZC-OPS-05). On any error the old config stays active."""
@@ -342,7 +369,12 @@ class InsightFlow:
             {"dialect": caps.dialect, "driver": caps.driver, "driver_version": caps.driver_version},
         )
         version, created = store.save_snapshot(ctx.tenant_id, snap)
-        return DiscoveryResult(source_id, version, created, snap)
+        impact: dict[str, Any] | None = None
+        if created and version > 1 and self._loaded.config.semantic.paths:
+            from insightflow.improve.impact import schema_impact
+
+            impact = schema_impact(self, ctx, source_id)  # ACC-M20 quarantine
+        return DiscoveryResult(source_id, version, created, snap, impact)
 
     def catalog(self, ctx: UserContext, source_id: str) -> CatalogSnapshot | None:
         found = self._require_open().latest_snapshot(self._ctx(ctx).tenant_id, source_id)
@@ -373,21 +405,40 @@ class InsightFlow:
                 f"source {source_id!r} has not been discovered yet", code="IF-SEM-NO-CATALOG"
             )
         with operation(log, "semantic.load", tenant_id=ctx.tenant_id):
-            if text is not None:
-                resolved, raw = load_model_text(text, catalog), text
-            else:
+            if text is None:
                 if path is None:
                     paths = self._loaded.config.semantic.paths
                     if not paths:
                         raise SemanticModelError("no semantic model path given or configured")
                     path = self._loaded.resolve_path(paths[0])
-                resolved, raw = load_model_file(path, catalog)
+                try:
+                    text = Path(path).read_text(encoding="utf-8")
+                except OSError as exc:
+                    raise SemanticModelError(
+                        f"cannot read semantic model {path}: {exc.strerror}"
+                    ) from None
+            from insightflow.improve.overlays import apply_text
+
+            raw = apply_text(text, store.fixes(ctx.tenant_id, "active"))  # ADR-051 overlays
+            resolved = load_model_text(raw, catalog)
             header = resolved.model.semantic_model
-            store.save_semantic_model(ctx.tenant_id, header.id, header.version, raw)
+            # The owner's YAML is what is versioned; active fixes are recorded separately and
+            # re-applied on every load (ADR-051).
+            store.save_semantic_model(ctx.tenant_id, header.id, header.version, text)
+            # Versioned definitions: the owner's, unless a metric_version fix bumped the
+            # version (synonym fixes are vocabulary, not a definition change).
+            base = (
+                {m.id: m for m in parse_model(yaml.safe_load(text)).metrics} if raw != text else {}
+            )
+            recorded: dict[str, dict[str, Any]] = {}
             for m in resolved.model.metrics:
-                store.record_metric_version(
-                    ctx.tenant_id, m.id, m.version, m.model_dump(mode="json"), m.owner
+                b = base.get(m.id)
+                definition = (b if b is not None and b.version == m.version else m).model_dump(
+                    mode="json"
                 )
+                recorded[m.id] = definition
+                store.record_metric_version(ctx.tenant_id, m.id, m.version, definition, m.owner)
+            self._definitions[ctx.tenant_id] = recorded
         with self._lock:
             self._models[ctx.tenant_id] = resolved
         return resolved
@@ -434,6 +485,60 @@ class InsightFlow:
             outcome["queries"] = len(result)
         return result
 
+    def compile_scoped(
+        self,
+        ctx: UserContext,
+        document: IRDocument,
+        *,
+        source_id: str,
+        now: datetime | None = None,
+    ) -> dict[str, CompiledQuery]:
+        """Compile every MetricQuery of ``document`` exactly as execution does: authorized for
+        ``ctx`` (metric and dimension grants) and carrying ``ctx``'s row-scope predicates.
+        Raises the policy's denial for anything not granted. Used for browser extracts (T5),
+        where the compiled SQL runs outside this process."""
+        from dataclasses import replace as _replace
+
+        from insightflow.compile.compiler import compile_metric_query
+        from insightflow.ir.nodes import MetricQuery
+
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        model = self._model(ctx)
+        when = now or datetime.now(UTC)
+        decision = self._service.policy.decide(ctx, model, now=when)
+        opts = CompileOptions(
+            dialect=self.connector(source_id).capabilities().dialect,
+            timezone=ctx.timezone,
+            now=when,
+            approved=store.approved_metric_versions(ctx.tenant_id),
+            max_rows=self._loaded.config.runtime.max_result_rows,
+        )
+        out: dict[str, CompiledQuery] = {}
+        for nid, node in document.nodes.items():
+            if isinstance(node, MetricQuery):
+                filters = decision.authorize(node, model)
+                scoped = _replace(opts, row_filters=tuple((f.dimension, f.values) for f in filters))
+                out[nid] = compile_metric_query(model, node, scoped, node_id=nid)
+        return out
+
+    def policy_decision(self, ctx: UserContext, *, now: datetime | None = None) -> PolicyDecision:
+        """The policy decision for ``ctx`` (grants, row scope, fingerprint)."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return self._service.policy.decide(ctx, self._model(ctx), now=now or datetime.now(UTC))
+
+    def plan_document(
+        self, question: str, ctx: UserContext, *, now: datetime | None = None
+    ) -> tuple[str, IRDocument | None]:
+        """(route, IR document) the engine would use for ``question``; executes nothing."""
+        self._require_open()
+        assert self._service is not None
+        p = self._service.plan(question, self._ctx(ctx), now or datetime.now(UTC))
+        return p.route.route, p.route.document
+
     # -- governance: golden tests and certification -----------------------------------
 
     def _can_govern(self, ctx: UserContext, metric: Metric) -> bool:
@@ -460,7 +565,7 @@ class InsightFlow:
         outcomes = run_golden_tests(
             model, self.connector(source_id), metric_ids=allowed, limits=self._limits()
         )
-        record_outcomes(store, ctx.tenant_id, model, outcomes)
+        record_outcomes(store, ctx.tenant_id, model, outcomes, self._definitions.get(ctx.tenant_id))
         return outcomes
 
     def certify(self, ctx: UserContext, metric_id: str, note: str = "") -> ApprovalRecord:
@@ -485,6 +590,8 @@ class InsightFlow:
                 "tenant_id": ctx.tenant_id,
             },
         )
+        # ACC-M20: golden tests passed and an owner certified again, so re-validated.
+        store.release(ctx.tenant_id, "metric", metric_id)
         return record
 
     # -- ask / explain (M9) ---------------------------------------------------------------
@@ -599,6 +706,257 @@ class InsightFlow:
         assert self._service is not None
         return self._service.explain(question, self._ctx(ctx), now=now)
 
+    # -- UI kit support (M17, UI-01) ---------------------------------------------------------
+
+    def suggestions(
+        self,
+        ctx: UserContext,
+        *,
+        prefix: str = "",
+        limit: int = 8,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Input suggestions for ``<InsightAsk>``: active verified queries and the persona's
+        certified KPI set, restricted to what ``ctx`` may ask about."""
+        from insightflow.api.suggest import suggestions
+
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return suggestions(
+            self._service, ctx, prefix=prefix, limit=limit, now=now or datetime.now(UTC)
+        )
+
+    def how_calculated(self, ctx: UserContext, request_id: str) -> dict[str, Any] | None:
+        """Plain-words "how calculated" for one of ``ctx``'s recent answers (no SQL).
+
+        Returns ``None`` for unknown, expired (evicted) or another principal's request ids."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return self._service.how_calculated(ctx, request_id)
+
+    FEEDBACK_REASONS = frozenset(
+        {"wrong_number", "wrong_metric", "wrong_scope", "wrong_period", "unclear", "slow", "other"}
+    )
+
+    def record_feedback(
+        self,
+        ctx: UserContext,
+        request_id: str,
+        rating: str,
+        *,
+        reason: str | None = None,
+        comment: str = "",
+        corrected: str = "",
+    ) -> None:
+        """Record a thumbs up/down on an answer (UI-01 feedback buttons, IF-SYS-118-V01).
+
+        ``corrected`` is the user's corrected interpretation ("I meant gross sales"). The row
+        is linked to the answer's provenance (question, route, IR shape and hash, metrics).
+
+        Only the answer's own principal can rate it. Feedback never changes a metric or a
+        verified query by itself (IF-SYS-118 review loop)."""
+        import re as _re
+
+        from insightflow.errors import RequestError
+
+        self._require_open()
+        ctx = self._ctx(ctx)
+        if not _re.fullmatch(r"[0-9a-f]{32}", request_id or ""):
+            raise RequestError("request_id must be 32 lower-case hex characters")
+        if rating not in ("up", "down"):
+            raise RequestError("rating must be 'up' or 'down'")
+        if reason is not None and reason not in self.FEEDBACK_REASONS:
+            raise RequestError(f"reason must be one of {sorted(self.FEEDBACK_REASONS)}")
+        if len(comment) > 1000:
+            raise RequestError("comment is longer than 1000 characters")
+        if len(corrected) > 500:
+            raise RequestError("corrected is longer than 500 characters")
+        assert self._service is not None
+        assert self._audit is not None
+        if not self._service.owns_answer(ctx, request_id):
+            raise RequestError("unknown request_id", code="IF-REQUEST-UNKNOWN")
+        store = self._require_open()
+        store.put_feedback(
+            ctx.tenant_id,
+            request_id,
+            ctx.user_id,
+            rating,
+            reason,
+            comment.strip(),
+            provenance=self._service.answer_meta(ctx, request_id),
+            corrected=corrected.strip(),
+        )
+        # The chain records that feedback happened, never the free-text comment (ADR-048).
+        self._audit.append(
+            AuditEvent(
+                ctx.tenant_id,
+                ctx.user_id,
+                "feedback",
+                rating,
+                request_id,
+                {"reason": reason, "has_comment": bool(comment.strip())},
+            )
+        )
+
+    def require_governance(self, ctx: UserContext) -> None:
+        """Raise unless ``ctx`` holds a governance role (security.certifier_roles)."""
+        self._require_open()
+        self._require_governance(self._ctx(ctx))
+
+    def audit_log(self) -> AuditLog:
+        self._require_open()
+        assert self._audit is not None
+        return self._audit
+
+    def answer_meta(self, ctx: UserContext, request_id: str) -> dict[str, Any] | None:
+        """Provenance of one of ``ctx``'s recent answers (question, route, IR shape and hash,
+        metrics); None for unknown or another principal's request ids."""
+        self._require_open()
+        assert self._service is not None
+        return self._service.answer_meta(self._ctx(ctx), request_id)
+
+    def add_verified_queries(self, ctx: UserContext, entries: list[dict[str, Any]]) -> list[str]:
+        """Load owner-approved entries (each with ``approved_at``). Governance only."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        assert self._vql is not None
+        ids = self._vql.load_approved(
+            ctx.tenant_id, entries, self._model(ctx), loaded_by=ctx.user_id
+        )
+        self._audit_event(ctx, "vql.load", "ok", {"entries": ids})
+        return ids
+
+    def reload_semantic_model(self, ctx: UserContext) -> ResolvedModel:
+        """Rebuild the tenant's model from its configured file plus active fixes."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        source = self._loaded.config.connectors[0].id if self._loaded.config.connectors else None
+        has_catalog = source is not None and self.catalog(ctx, source) is not None
+        return self.load_semantic_model(ctx, source_id=source if has_catalog else None)
+
+    def semantic_model(self, ctx: UserContext) -> ResolvedModel:
+        """The tenant's resolved semantic model (for lint of digests and other definitions)."""
+        self._require_open()
+        return self._model(self._ctx(ctx))
+
+    def store(self) -> MetadataStore:
+        """The open metadata store (operator tooling: digests, feedback erasure)."""
+        return self._require_open()
+
+    def feedback_triage(self, ctx: UserContext, *, limit: int = 1000) -> list[dict[str, Any]]:
+        """IF-SYS-118-V02: negative feedback clustered by IR shape, metric set and reason, for
+        owner review. Each cluster lists counts and up to five examples. Governance only."""
+        rows = self.feedback(ctx, limit)
+        clusters: dict[tuple[str, tuple[str, ...], str], dict[str, Any]] = {}
+        for f in rows:
+            if f["rating"] != "down" or f.get("triaged_fix"):
+                continue
+            key = (f["ir_shape"] or "none", tuple(f["metric_ids"]), f["reason"] or "unspecified")
+            c = clusters.setdefault(
+                key,
+                {
+                    "key": f"{key[0]}|{','.join(key[1]) or '-'}|{key[2]}",
+                    "ir_shape": key[0],
+                    "metric_ids": list(key[1]),
+                    "reason": key[2],
+                    "count": 0,
+                    "users": set(),
+                    "examples": [],
+                },
+            )
+            c["count"] += 1
+            c["users"].add(f["user_id"])
+            if len(c["examples"]) < 5:
+                c["examples"].append(
+                    {
+                        k: f[k]
+                        for k in (
+                            "request_id",
+                            "question",
+                            "comment",
+                            "corrected",
+                            "route",
+                            "principal",
+                        )
+                    }
+                )
+        out = []
+        for c in clusters.values():
+            c["users"] = len(c["users"])
+            out.append(c)
+        return sorted(out, key=lambda c: (-c["count"], c["key"]))
+
+    def visible_metrics(
+        self, ctx: UserContext, *, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """Metrics ``ctx`` may ask about (MCP ``list_metrics``; R1: nothing else is listed)."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        model = self._model(ctx)
+        decision = self._service.policy.decide(ctx, model, now=now or datetime.now(UTC))
+        approved = self._require_open().approved_metric_versions(ctx.tenant_id)
+        return [
+            {
+                "id": m.id,
+                "label": m.label,
+                "description": m.description,
+                "unit": m.unit,
+                "currency": m.currency,
+                "version": m.version,
+                "certified": (m.id, m.version) in approved,
+                "synonyms": list(m.synonyms),
+            }
+            for m in model.model.metrics
+            if m.id in decision.metrics
+        ]
+
+    def metric_definition(
+        self, ctx: UserContext, metric_id: str, *, now: datetime | None = None
+    ) -> dict[str, Any] | None:
+        """A visible metric's definition (MCP ``get_definition``). ``None`` when the metric does
+        not exist *or* is not granted: the two are indistinguishable (R1). The physical
+        expression and filters are shown only when both the grant and the context allow SQL
+        (SEC2-09)."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        model = self._model(ctx)
+        decision = self._service.policy.decide(ctx, model, now=now or datetime.now(UTC))
+        m = model.model.metric(metric_id)
+        if m is None or m.id not in decision.metrics:
+            return None
+        approved = self._require_open().approved_metric_versions(ctx.tenant_id)
+        out: dict[str, Any] = {
+            "id": m.id,
+            "label": m.label,
+            "description": m.description,
+            "type": m.type,
+            "unit": m.unit,
+            "currency": m.currency,
+            "direction": m.direction,
+            "owner": m.owner,
+            "version": m.version,
+            "certified": (m.id, m.version) in approved,
+            "synonyms": list(m.synonyms),
+        }
+        if decision.can_view_sql and ctx.can_view_sql:
+            out["expression"] = m.expression or (
+                f"{m.numerator} / {m.denominator}" if m.type == "ratio" else None
+            )
+            out["filters"] = list(m.filters)
+        return out
+
+    def feedback(self, ctx: UserContext, limit: int = 100) -> list[dict[str, Any]]:
+        """Recent answer feedback of the tenant, for the review loop. Governance only."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        return self._require_open().feedback(ctx.tenant_id, min(max(limit, 1), 1000))
+
     # -- value index, aliases, verified queries, audit (M7/M8) -------------------------------
 
     def _require_governance(self, ctx: UserContext) -> None:
@@ -696,6 +1054,24 @@ class InsightFlow:
         assert self._vql is not None
         self._vql.approve(ctx.tenant_id, entry_id, ctx.user_id, self._model(ctx))
         self._audit_event(ctx, "vql.approve", "ok", {"entry_id": entry_id})
+        self._require_open().release(ctx.tenant_id, "verified_query", entry_id)
+
+    def active_verified_queries(self, ctx: UserContext) -> list[Any]:
+        """Active (approved, not quarantined) verified-query entries of the tenant."""
+        self._require_open()
+        assert self._vql is not None
+        return self._vql.active_entries(self._ctx(ctx).tenant_id)
+
+    def quarantine_verified_queries(self, ctx: UserContext, entry_ids: Sequence[str]) -> None:
+        """Stop serving these entries until they are re-approved (ACC-M20)."""
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        with store.transaction() as con:
+            con.executemany(
+                "UPDATE verified_queries SET status='quarantined' WHERE tenant_id=? AND "
+                "entry_id=? AND status='active'",
+                [(ctx.tenant_id, e) for e in entry_ids],
+            )
 
     # -- documents (M14) --------------------------------------------------------------------
 

@@ -108,11 +108,27 @@ _ALLOWED_NODES: frozenset[type[exp.Expr]] = frozenset(
         exp.Var,
         exp.Interval,
         exp.Tuple,
+        # Date arithmetic and calendar parts used by the PostgreSQL / MySQL bucket templates.
+        exp.TsOrDsToDate,
+        exp.DateAdd,
+        exp.DateSub,
+        exp.Extract,
+        exp.Hour,
+        exp.Month,
+        exp.Year,
+        exp.Day,
+        exp.DayOfMonth,
+        exp.DayOfWeek,
+        exp.Quarter,
+        exp.TimestampDiff,
+        exp.Mod,
     }
 )
 _ANONYMOUS: dict[str, frozenset[str]] = {
     "sqlite": frozenset({"date", "datetime", "strftime", "printf", "total", "julianday", "iif"}),
     "duckdb": frozenset({"date_trunc"}),
+    "postgres": frozenset({"date_trunc"}),
+    "mysql": frozenset({"weekday", "makedate", "dayofmonth", "dayofweek", "timestampdiff"}),
 }
 
 

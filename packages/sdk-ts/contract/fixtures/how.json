@@ -1,0 +1,14 @@
+{
+  "request_id": "898c5dd598c81625b32a2d5251d1eb76",
+  "steps": [
+    "A. Calculate Net sales, for previous month: 2026-09-01 to 2026-10-01."
+  ],
+  "metrics": [
+    {
+      "id": "net_sales",
+      "label": "Net sales",
+      "version": 1,
+      "definition": "a sum metric"
+    }
+  ]
+}

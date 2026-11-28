@@ -174,8 +174,9 @@ class FeaturesConfig(_Strict):
 class ConnectorConfig(_Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     kind: Literal["sqlite", "duckdb", "postgres", "mysql"]
-    #: A path, a DSN, or ``env:VAR`` (resolved at connect time, never logged). Relative paths
-    #: are resolved against the directory of the config file.
+    #: A path, a DSN, ``env:VAR`` or ``secretfile:PATH`` (resolved at connect time, never
+    #: logged; a secret file is re-read on reload/SIGHUP). Relative paths are resolved
+    #: against the directory of the config file.
     dsn: str
     read_only: Literal[True] = True
     #: Data-version watermarks per table, e.g. ``{bills: updated_at}`` (IF-SYS-112-V02).
@@ -232,6 +233,45 @@ class SemanticConfig(_Strict):
     paths: tuple[str, ...] = ()
 
 
+class McpIdentity(_Strict):
+    """SEC2-13: the local principal an MCP client acts as. Set by the operator in config;
+    nothing an assistant sends can change it."""
+
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
+    user_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
+    roles: tuple[str, ...] = ()
+    org_unit_ids: tuple[str, ...] = ()
+    persona: str | None = None
+    locale: str = "en-IN"
+    timezone: str = "UTC"
+
+
+class McpConfig(_Strict):
+    #: Required for ``insightflow mcp serve``; without it the server refuses to start.
+    identity: McpIdentity | None = None
+
+
+class DigestsConfig(_Strict):
+    #: Digest definition YAML files (IF-SYS-117-V01), relative to the config file.
+    paths: tuple[str, ...] = ()
+    #: Delivery attempts per recipient before the run reports a failure (IF-SYS-117-V04).
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    retry_backoff_s: float = Field(default=1.0, ge=0, le=60)
+
+
+class ImprovementConfig(_Strict):
+    """Feedback-to-fix loop and drift replay (IF-SYS-118, ACC-M18/M19, IF-SYS-111-V04)."""
+
+    #: SEC2-14: the approver of a fix must not be its proposer.
+    four_eyes: bool = True
+    #: Drift alert when corpus accuracy drops by more than this many points.
+    max_drop_pts: float = Field(default=0.5, ge=0, le=100)
+    #: Calibration drift alert (and optional re-fit) above this ECE.
+    ece_limit: float = Field(default=0.05, gt=0, le=1)
+    #: ECE is only judged with at least this many corpus cases.
+    min_cases_for_ece: int = Field(default=20, ge=5)
+
+
 class InsightFlowConfig(_Strict):
     profile: Profile = "zero_cost"
     mode: Mode = "embedded"
@@ -253,6 +293,9 @@ class InsightFlowConfig(_Strict):
     valueindex: ValueIndexConfig = Field(default_factory=ValueIndexConfig)
     vql: VQLConfig = Field(default_factory=VQLConfig)
     normalizer: NormalizerConfig = Field(default_factory=NormalizerConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
+    digests: DigestsConfig = Field(default_factory=DigestsConfig)
+    improvement: ImprovementConfig = Field(default_factory=ImprovementConfig)
     connectors: tuple[ConnectorConfig, ...] = ()
 
     @model_validator(mode="after")

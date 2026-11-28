@@ -88,6 +88,10 @@ class Dataset:
             con.close()
         return path
 
+    def write_server(self, dsn: str) -> None:
+        """Load into an empty PostgreSQL or MySQL database (see ``_write_server``)."""
+        _write_server(self, dsn)
+
     def write_duckdb(self, path: Path) -> Path:
         import duckdb
 
@@ -107,6 +111,138 @@ class Dataset:
         finally:
             con.close()
         return path
+
+
+def server_ddl(ddl: str, dialect: str) -> list[str]:
+    """The pack DDL (DuckDB dialect) as PostgreSQL or MySQL statements. MySQL gets ``TEXT`` for
+    unbounded VARCHAR and ``DATETIME(6)`` for TIMESTAMP (naive wall-clock, like the fixture)."""
+    import sqlglot
+    from sqlglot import exp
+
+    out = []
+    for stmt in sqlglot.parse(ddl, read="duckdb"):
+        if stmt is None:
+            continue
+        if dialect == "mysql":
+
+            def fix(node: exp.Expression) -> exp.Expression:
+                if isinstance(node, exp.DataType):
+                    if node.this == exp.DataType.Type.VARCHAR and not node.expressions:
+                        return exp.DataType.build("TEXT")
+                    if node.this in (exp.DataType.Type.TIMESTAMP, exp.DataType.Type.DATETIME):
+                        return exp.DataType.build("DATETIME(6)", dialect="mysql")
+                return node
+
+            stmt = stmt.transform(fix)
+        out.append(stmt.sql(dialect=dialect, identify=True))  # quoted: "lines" is reserved in MySQL
+    return out
+
+
+def _integer_columns(ddl: str) -> dict[str, set[str]]:
+    import sqlglot
+    from sqlglot import exp
+
+    out: dict[str, set[str]] = {}
+    for stmt in sqlglot.parse(ddl, read="duckdb"):
+        if not isinstance(stmt, exp.Create) or not isinstance(stmt.this, exp.Schema):
+            continue
+        table = stmt.this.this.name
+        for col in stmt.this.expressions:
+            if (
+                isinstance(col, exp.ColumnDef)
+                and col.kind is not None
+                and col.kind.is_type(*exp.DataType.INTEGER_TYPES)
+            ):
+                out.setdefault(table, set()).add(col.name)
+    return out
+
+
+def _coerced_rows(ds: Dataset, name: str) -> list[tuple[Any, ...]]:
+    """Fixture values as the declared column types (DuckDB casts implicitly; servers do not)."""
+    ints = _integer_columns(ds.ddl).get(name, set())
+    t = ds.tables[name]
+    idx = [i for i, c in enumerate(t.columns) if c in ints]
+    if not idx:
+        return [tuple(r) for r in t.rows]
+    rows = []
+    for r in t.rows:
+        row = list(r)
+        for i in idx:
+            v = row[i]
+            if isinstance(v, Decimal | float) and not isinstance(v, bool):
+                if v != int(v):
+                    raise ValueError(f"{name}.{t.columns[i]}: {v} is not an integer")
+                row[i] = int(v)
+        rows.append(tuple(row))
+    return rows
+
+
+def _write_server(ds: Dataset, dsn: str) -> None:
+    """Load ``ds`` into an empty PostgreSQL or MySQL database (pilots and the compatibility
+    matrix). Needs the ``[postgres]`` or ``[mysql]`` extra and a credential that may create
+    tables; InsightFlow itself then reads it with a read-only credential."""
+    if dsn.startswith(("postgresql://", "postgres://")):
+        import pg8000.native
+
+        from insightflow.catalog.connectors.postgres import PgDsn
+
+        d = PgDsn.parse(dsn)
+        con = pg8000.native.Connection(
+            user=d.user,
+            password=d.password,
+            host=d.host,
+            port=d.port,
+            database=d.database,
+            ssl_context=d.ssl_context(),
+        )
+        try:
+            con.run(f'SET search_path = "{d.schema}"')
+            for stmt in server_ddl(ds.ddl, "postgres"):
+                con.run(stmt)
+            for name, t in ds.tables.items():
+                if not t.rows:
+                    continue
+                cols = ",".join(f'"{c}"' for c in t.columns)
+                marks = ",".join(f":c{i}" for i in range(len(t.columns)))
+                sql = f'INSERT INTO "{name}" ({cols}) VALUES ({marks})'  # noqa: S608 - pack DDL names
+                con.run("BEGIN")
+                for row in _coerced_rows(ds, name):
+                    con.run(sql, **{f"c{i}": v for i, v in enumerate(row)})
+                con.run("COMMIT")
+        finally:
+            con.close()
+        return
+    if dsn.startswith("mysql://"):
+        import pymysql
+
+        from insightflow.catalog.connectors.mysql import MyDsn
+
+        m = MyDsn.parse(dsn)
+        con2 = pymysql.connect(
+            user=m.user,
+            password=m.password or "",
+            host=m.host,
+            port=m.port,
+            database=m.database,
+            autocommit=False,
+            charset="utf8mb4",
+        )
+        try:
+            with con2.cursor() as cur:
+                cur.execute("SET SESSION sql_mode = 'ANSI_QUOTES,STRICT_TRANS_TABLES'")
+                for stmt in server_ddl(ds.ddl, "mysql"):
+                    cur.execute(stmt)
+                for name, t in ds.tables.items():
+                    if t.rows:
+                        cols = ",".join(f"`{c}`" for c in t.columns)
+                        marks = ",".join(["%s"] * len(t.columns))
+                        sql = f"INSERT INTO `{name}` ({cols}) VALUES ({marks})"  # noqa: S608
+                        cur.executemany(sql, _coerced_rows(ds, name))
+            con2.commit()
+        finally:
+            con2.close()
+        return
+    raise ValueError("write_server needs a postgresql:// or mysql:// DSN")
 
 
 def _canon(v: Any) -> str:

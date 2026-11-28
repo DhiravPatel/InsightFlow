@@ -172,8 +172,15 @@ class SQLiteConnector:
                         return 1
                     return 0
 
+                def on_cancel() -> None:
+                    # Record the reason before interrupting: the interrupt can land before
+                    # the progress handler runs, and an unexplained interrupt maps to a
+                    # timeout (seen under CPU load in the full suite).
+                    why[0] = "cancel"
+                    con.interrupt()
+
                 con.set_progress_handler(progress, _PROGRESS_STEPS)
-                remove = op.cancel.add_callback(con.interrupt)
+                remove = op.cancel.add_callback(on_cancel)
             else:
 
                 def remove() -> None:

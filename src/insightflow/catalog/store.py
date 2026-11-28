@@ -127,14 +127,16 @@ class MetadataStore:
                 check = con.execute("PRAGMA quick_check").fetchone()[0]
             except sqlite3.DatabaseError as exc:
                 raise StoreError(
-                    f"metadata store {self.path} is not a valid SQLite database",
+                    f"metadata store {self.path} is not a valid SQLite database; "
+                    f"restore it from a backup with `insightflow restore --from <backup>`",
                     code="IF-STORE-CORRUPT",
                     internal=str(exc),
                 ) from None
             if check != "ok":
                 con.close()
                 raise StoreError(
-                    f"metadata store {self.path} failed integrity check",
+                    f"metadata store {self.path} failed integrity check; "
+                    f"restore it from a backup with `insightflow restore --from <backup>`",
                     code="IF-STORE-CORRUPT",
                     internal=str(check),
                 )
@@ -521,10 +523,298 @@ class MetadataStore:
             ).fetchone()
         return (str(r[0]), str(r[1])) if r else None
 
-    def approved_metric_versions(self, tenant_id: str) -> frozenset[tuple[str, int]]:
+    # -- answer feedback (UI-01, ADR-048) ------------------------------------------------
+
+    def put_feedback(
+        self,
+        tenant_id: str,
+        request_id: str,
+        user_id: str,
+        rating: str,
+        reason: str | None,
+        comment: str,
+        *,
+        provenance: dict[str, Any] | None = None,
+        corrected: str = "",
+    ) -> None:
+        """One rating per principal and answer; a later rating replaces the earlier one.
+        ``provenance`` (question, route, IR shape/hash, metrics) links it to the answer."""
+        prov = provenance or {}
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO answer_feedback (tenant_id, request_id, user_id, created_at, rating, "
+                "reason, comment, question, route, ir_shape, ir_hash, metric_ids, corrected, "
+                "principal_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (tenant_id, request_id, user_id) DO UPDATE SET "
+                "created_at=excluded.created_at, rating=excluded.rating, "
+                "reason=excluded.reason, comment=excluded.comment, corrected=excluded.corrected",
+                (
+                    tenant_id,
+                    request_id,
+                    user_id,
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                    rating,
+                    reason,
+                    comment,
+                    str(prov.get("question", "")),
+                    str(prov.get("route", "")),
+                    str(prov.get("ir_shape", "")),
+                    prov.get("ir_hash"),
+                    json.dumps(list(prov.get("metric_ids", ()))),
+                    corrected,
+                    json.dumps(prov.get("principal") or {}, sort_keys=True),
+                ),
+            )
+
+    _FEEDBACK_COLS = (
+        "request_id", "user_id", "created_at", "rating", "reason", "comment", "question",
+        "route", "ir_shape", "ir_hash", "metric_ids", "corrected", "triaged_fix", "principal_json",
+    )  # fmt: skip
+
+    def feedback(self, tenant_id: str, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock:
             rows = self.con.execute(
-                "SELECT metric_id, version FROM metric_approvals WHERE tenant_id=?", (tenant_id,)
+                f"SELECT {', '.join(self._FEEDBACK_COLS)} FROM answer_feedback "  # noqa: S608
+                "WHERE tenant_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (tenant_id, limit),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(zip(self._FEEDBACK_COLS, r, strict=True))
+            d["metric_ids"] = json.loads(d["metric_ids"] or "[]")
+            d["principal"] = json.loads(d.pop("principal_json") or "{}")
+            out.append(d)
+        return out
+
+    def mark_feedback_triaged(
+        self, tenant_id: str, request_ids: Sequence[str], fix_id: str
+    ) -> None:
+        with self.transaction() as con:
+            con.executemany(
+                "UPDATE answer_feedback SET triaged_fix=? WHERE tenant_id=? AND request_id=?",
+                [(fix_id, tenant_id, rid) for rid in request_ids],
+            )
+
+    # -- fixes, corpus, replays, quarantine (IF-SYS-118, ACC-M18..M20, ADR-051) ---------
+
+    def put_fix(self, tenant_id: str, fix: dict[str, Any]) -> None:
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO fix_proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (tenant_id, fix_id) DO UPDATE SET status=excluded.status, "
+                "reviewed_by=excluded.reviewed_by, reviewed_at=excluded.reviewed_at, "
+                "replay_json=excluded.replay_json",
+                (
+                    tenant_id,
+                    fix["fix_id"],
+                    fix["kind"],
+                    json.dumps(fix["payload"], sort_keys=True),
+                    fix["case_id"],
+                    fix.get("cluster_key"),
+                    fix["proposed_by"],
+                    fix["proposed_at"],
+                    fix["status"],
+                    fix.get("reviewed_by"),
+                    fix.get("reviewed_at"),
+                    json.dumps(fix["replay"], sort_keys=True) if fix.get("replay") else None,
+                ),
+            )
+
+    _FIX_COLS = (
+        "fix_id", "kind", "payload_json", "case_id", "cluster_key", "proposed_by",
+        "proposed_at", "status", "reviewed_by", "reviewed_at", "replay_json",
+    )  # fmt: skip
+
+    def fixes(self, tenant_id: str, status: str | None = None) -> list[dict[str, Any]]:
+        sql = f"SELECT {', '.join(self._FIX_COLS)} FROM fix_proposals WHERE tenant_id=?"  # noqa: S608
+        args: tuple[Any, ...] = (tenant_id,)
+        if status is not None:
+            sql += " AND status=?"
+            args += (status,)
+        with self._lock:
+            rows = self.con.execute(sql + " ORDER BY proposed_at, fix_id", args).fetchall()
+        out = []
+        for r in rows:
+            d = dict(zip(self._FIX_COLS, r, strict=True))
+            d["payload"] = json.loads(d.pop("payload_json"))
+            raw = d.pop("replay_json")
+            d["replay"] = json.loads(raw) if raw else None
+            out.append(d)
+        return out
+
+    def put_case(self, tenant_id: str, case: dict[str, Any]) -> None:
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO corpus_cases VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (tenant_id, case_id) DO UPDATE SET status=excluded.status, "
+                "expect_json=excluded.expect_json",
+                (
+                    tenant_id,
+                    case["case_id"],
+                    case["question"],
+                    json.dumps(case["principal"], sort_keys=True),
+                    json.dumps(case["expect"], sort_keys=True),
+                    case["source"],
+                    case["added_by"],
+                    case.get("added_at") or datetime.now(UTC).isoformat(timespec="seconds"),
+                    case.get("status", "candidate"),
+                ),
+            )
+
+    def cases(self, tenant_id: str, status: str | None = None) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT case_id, question, principal_json, expect_json, source, added_by, added_at, "
+            "status FROM corpus_cases WHERE tenant_id=?"
+        )
+        args: tuple[Any, ...] = (tenant_id,)
+        if status is not None:
+            sql += " AND status=?"
+            args += (status,)
+        with self._lock:
+            rows = self.con.execute(sql + " ORDER BY added_at, case_id", args).fetchall()
+        keys = (
+            "case_id", "question", "principal", "expect", "source", "added_by", "added_at", "status"
+        )  # fmt: skip
+        out = []
+        for r in rows:
+            d = dict(zip(keys, r, strict=True))
+            d["principal"], d["expect"] = json.loads(d["principal"]), json.loads(d["expect"])
+            out.append(d)
+        return out
+
+    def put_replay(self, tenant_id: str, run_id: str, kind: str, summary: dict[str, Any]) -> None:
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO replay_runs VALUES (?, ?, ?, ?, ?)",
+                (
+                    tenant_id,
+                    run_id,
+                    kind,
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
+                    json.dumps(summary, sort_keys=True, default=str),
+                ),
+            )
+
+    def replays(self, tenant_id: str, kind: str, limit: int = 10) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.con.execute(
+                "SELECT run_id, created_at, summary_json FROM replay_runs WHERE tenant_id=? AND "
+                "kind=? ORDER BY created_at DESC LIMIT ?",
+                (tenant_id, kind, limit),
+            ).fetchall()
+        return [{"run_id": r[0], "created_at": r[1], **json.loads(r[2])} for r in rows]
+
+    def quarantine(self, tenant_id: str, kind: str, item_id: str, reason: str) -> None:
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO quarantine VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, kind, "
+                "item_id) DO UPDATE SET reason=excluded.reason",
+                (tenant_id, kind, item_id, reason, datetime.now(UTC).isoformat(timespec="seconds")),
+            )
+
+    def release(self, tenant_id: str, kind: str, item_id: str) -> bool:
+        with self.transaction() as con:
+            cur = con.execute(
+                "DELETE FROM quarantine WHERE tenant_id=? AND kind=? AND item_id=?",
+                (tenant_id, kind, item_id),
+            )
+            return int(cur.rowcount) > 0
+
+    def quarantined(self, tenant_id: str, kind: str | None = None) -> dict[tuple[str, str], str]:
+        sql = "SELECT kind, item_id, reason FROM quarantine WHERE tenant_id=?"
+        args: tuple[Any, ...] = (tenant_id,)
+        if kind is not None:
+            sql += " AND kind=?"
+            args += (kind,)
+        with self._lock:
+            rows = self.con.execute(sql, args).fetchall()
+        return {(str(k), str(i)): str(r) for k, i, r in rows}
+
+    def snapshots(
+        self, tenant_id: str, source_id: str, limit: int = 2
+    ) -> list[tuple[int, CatalogSnapshot]]:
+        with self._lock:
+            rows = self.con.execute(
+                "SELECT version, snapshot_json FROM catalog_snapshots WHERE tenant_id=? AND "
+                "source_id=? ORDER BY version DESC LIMIT ?",
+                (tenant_id, source_id, limit),
+            ).fetchall()
+        return [(int(v), snapshot_from_obj(json.loads(j))) for v, j in rows]
+
+    def erase_feedback(self, tenant_id: str, user_id: str) -> int:
+        """Privacy erasure (R11): delete every comment and rating a user left."""
+        with self.transaction() as con:
+            cur = con.execute(
+                "DELETE FROM answer_feedback WHERE tenant_id=? AND user_id=?", (tenant_id, user_id)
+            )
+            return int(cur.rowcount)
+
+    # -- digest deliveries (IF-SYS-117-V04, ADR-050) -------------------------------------
+
+    def delivery_status(self, tenant_id: str, key: str) -> tuple[str, int] | None:
+        with self._lock:
+            r = self.con.execute(
+                "SELECT status, attempts FROM digest_deliveries WHERE tenant_id=? AND "
+                "idempotency_key=?",
+                (tenant_id, key),
+            ).fetchone()
+        return (str(r[0]), int(r[1])) if r else None
+
+    def record_delivery(
+        self,
+        tenant_id: str,
+        key: str,
+        *,
+        digest_id: str,
+        recipient: str,
+        period_key: str,
+        status: str,
+        attempts: int,
+        target: str,
+        last_error: str | None,
+    ) -> None:
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO digest_deliveries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET status=excluded.status, "
+                "attempts=digest_deliveries.attempts + excluded.attempts, "
+                "target=excluded.target, last_error=excluded.last_error, "
+                "updated_at=excluded.updated_at",
+                (
+                    tenant_id,
+                    key,
+                    digest_id,
+                    recipient,
+                    period_key,
+                    status,
+                    attempts,
+                    target,
+                    last_error,
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                ),
+            )
+
+    def deliveries(self, tenant_id: str, digest_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.con.execute(
+                "SELECT idempotency_key, recipient, period_key, status, attempts, target, "
+                "last_error FROM digest_deliveries WHERE tenant_id=? AND digest_id=? "
+                "ORDER BY period_key, recipient",
+                (tenant_id, digest_id),
+            ).fetchall()
+        keys = ("key", "recipient", "period_key", "status", "attempts", "target", "last_error")
+        return [dict(zip(keys, r, strict=True)) for r in rows]
+
+    def approved_metric_versions(self, tenant_id: str) -> frozenset[tuple[str, int]]:
+        """Approved (metric, version) pairs, minus metrics quarantined by a schema change
+        (ACC-M20): their answers are uncertified until golden tests pass and they are
+        certified again."""
+        with self._lock:
+            rows = self.con.execute(
+                "SELECT metric_id, version FROM metric_approvals WHERE tenant_id=? AND "
+                "metric_id NOT IN (SELECT item_id FROM quarantine WHERE tenant_id=? AND "
+                "kind='metric')",
+                (tenant_id, tenant_id),
             ).fetchall()
         return frozenset((str(m), int(v)) for m, v in rows)
 
@@ -559,3 +849,57 @@ def snapshot_from_obj(obj: dict[str, Any]) -> CatalogSnapshot:
         for r in obj["relationships"]
     )
     return CatalogSnapshot(obj["source_id"], obj["dialect"], tables, rels, obj["truncated"])
+
+
+def restore(backup: str | Path, target: str | Path) -> Path | None:
+    """Replace the store at ``target`` with ``backup`` (ZC-OPS-01, M20 fault recovery).
+
+    The backup must pass ``PRAGMA integrity_check`` and carry ``schema_migrations``. The
+    current file (and its ``-wal``/``-shm``) is never deleted: it is moved aside to
+    ``<name>.corrupt-<UTC time>`` and that path is returned (``None`` if there was none).
+    The copy goes through SQLite's online backup API, so it is consistent. Stop every
+    process that uses the store first; restore does not coordinate with live writers.
+    """
+    src, dest = Path(backup), Path(target)
+    if not src.is_file():
+        raise StoreError(f"backup {src} does not exist", code="IF-STORE-RESTORE")
+    try:
+        con = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+        try:
+            check = str(con.execute("PRAGMA integrity_check").fetchone()[0])
+            has_versions = con.execute(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'schema_migrations'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.DatabaseError as exc:
+        raise StoreError(
+            f"backup {src} is not a valid SQLite database",
+            code="IF-STORE-RESTORE",
+            internal=str(exc),
+        ) from None
+    if check != "ok" or not has_versions:
+        raise StoreError(
+            f"backup {src} is not a usable metadata store backup",
+            code="IF-STORE-RESTORE",
+            internal=check,
+        )
+    aside = None
+    if dest.exists():
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        aside = dest.with_name(f"{dest.name}.corrupt-{stamp}")
+        dest.replace(aside)
+        for suffix in ("-wal", "-shm"):
+            side = dest.with_name(dest.name + suffix)
+            if side.exists():
+                side.replace(aside.with_name(aside.name + suffix))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    reader = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    writer = sqlite3.connect(dest)
+    try:
+        reader.backup(writer)
+    finally:
+        writer.close()
+        reader.close()
+    log.info("store.restored", extra={"event": "store.restored", "backup": str(src)})
+    return aside

@@ -19,6 +19,7 @@ from typing import Any
 
 from insightflow.api.conversation import ConversationStore
 from insightflow.api.engines import answer_agentic, answer_rag
+from insightflow.api.how import describe as how_describe
 from insightflow.api.response import (
     KPI,
     Action,
@@ -47,7 +48,7 @@ from insightflow.config.loader import LoadedConfig
 from insightflow.context.personas import resolve_persona
 from insightflow.context.runtime import Limits
 from insightflow.context.user_context import UserContext
-from insightflow.errors import AuthError, CompileError, ExecutionError
+from insightflow.errors import AuthError, CompileError, ConnectorError, ExecutionError
 from insightflow.evidence import bundle as evidence
 from insightflow.evidence.bundle import CheckResult
 from insightflow.execute.coordinator import (
@@ -59,6 +60,8 @@ from insightflow.execute.coordinator import (
 )
 from insightflow.ir.document import IRDocument, ir_hash
 from insightflow.ir.nodes import Compare, MetricQuery
+from insightflow.ir.shape import metric_ids as ir_metric_ids
+from insightflow.ir.shape import shape as ir_shape
 from insightflow.models.draft import draft
 from insightflow.models.registry import ModelRegistry
 from insightflow.narrative.language import detect as detect_language
@@ -69,6 +72,7 @@ from insightflow.narrative.templates import MAX_TABLE_ROWS, compose, describe_fi
 from insightflow.normalize.dates import TimeContext
 from insightflow.normalize.normalizer import Lexicon, NormalizedQuestion, Normalizer
 from insightflow.obs.logging import get_logger
+from insightflow.obs.metrics import Registry
 from insightflow.policy.engine import (
     GENERIC_DENIAL,
     PolicyDecision,
@@ -162,6 +166,7 @@ class AskService:
         approved_for: Callable[[str], frozenset[tuple[str, int]]],
         documents: DocumentService | None = None,
         models: ModelRegistry | None = None,
+        metrics: Registry | None = None,
     ) -> None:
         self.config = config
         self.policy = policy
@@ -175,11 +180,13 @@ class AskService:
         self.connector_for = connector_for
         self.catalog_for = catalog_for
         self.approved_for = approved_for
-        self._normalizers: dict[tuple[str, str, int, int], Normalizer] = {}
+        self._normalizers: dict[tuple[str, str, int, int, int], Normalizer] = {}
         self._evidence: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._answers: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.calibration: Calibration | None = None
         self.documents = documents
         self.models = models
+        self.metrics = metrics
         self.conversations = ConversationStore()
 
     # -- planning ---------------------------------------------------------------------
@@ -191,6 +198,10 @@ class AskService:
             model.model.semantic_model.id,
             model.model.semantic_model.version,
             hash(members),
+            # Fixes change synonyms and clarification rules without a version bump (ADR-051).
+            hash(
+                (tuple(sorted(model.vocabulary.items())), tuple(sorted(model.clarification_rules)))
+            ),
         )
         n = self._normalizers.get(key)
         if n is None:
@@ -367,6 +378,7 @@ class AskService:
         emit: Callable[[str, dict[str, Any]], None] | None = None,
         conversation_id: str | None = None,
     ) -> AskResponse:
+        started = time.monotonic()
         now = now or datetime.now(UTC)
         if conversation_id is not None:
             ConversationStore.check_id(conversation_id)  # reject before any work
@@ -432,6 +444,11 @@ class AskService:
                 },
             )
         )
+        if self.metrics is not None:
+            self.metrics.inc("insightflow_ask_total", status=resp.status, route=resp.route)
+            self.metrics.observe(
+                "insightflow_ask_duration_seconds", time.monotonic() - started, route=resp.route
+            )
         return resp
 
     def execute_document(
@@ -538,6 +555,10 @@ class AskService:
     ) -> AskResponse:
         if rule and rule != p.route.rule:
             p.route = replace(p.route, rule=rule)
+        if p.request_id not in self._answers:
+            # Unanswered questions are the most useful feedback (IF-SYS-118-V01): register
+            # their provenance so the offered feedback action can be recorded.
+            self._remember(p, None)
         return AskResponse(
             request_id=p.request_id,
             status=status,
@@ -642,7 +663,9 @@ class AskService:
                     else "failed"
                 )
                 return self._simple(p, status, "abstain", exc.detail, limitations=notice)
-            except ExecutionError as exc:
+            except (ExecutionError, ConnectorError) as exc:  # incl. source gone at first use
+                if self.metrics is not None:
+                    self.metrics.inc("insightflow_source_errors_total", code=exc.code)
                 msg = (
                     exc.detail
                     if exc.code.startswith("IF-EXEC-ADMISSION")
@@ -836,23 +859,14 @@ class AskService:
         key = self._cache_key(p, doc, opts, source_id) if p.use_cache else None
         if key is not None and self.cache is not None:
             hit = self.cache.get(key, p.ctx.tenant_id)
-            if hit is not None:
+            cached = self._from_cache(p, key, hit) if hit is not None else None
+            if cached is None and hit is not None:  # an older contract or a damaged entry
+                self.cache.discard(key)
+            if cached is not None:
                 p.route = replace(p.route, rule="R4", route="cache", deciding_signal="s_cache")
-                hit["request_id"] = p.request_id
-                hit["route"] = "cache"
-                fresh = self._provenance(p, cache_key=key).model_dump()
-                prov = dict(hit["provenance"])  # keep the original lineage (queries, versions)
-                for k in ("request_id", "routing", "timings_ms", "cache_key", "policy_fingerprint"):
-                    prov[k] = fresh[k]
-                hit["provenance"] = prov
-                hit["cost"] = Cost(paid_calls=0).model_dump()  # a cache hit runs no query
-                # Assumptions that came from the earlier question's wording (persona defaults,
-                # follow-up notes, ignored words) are replaced by this question's own.
-                theirs = set(hit.pop("_question_assumptions", ()))
-                mine = list(p.understanding.assumptions) if p.understanding else []
-                rest = [a for a in hit.get("assumptions", ()) if a not in theirs]
-                hit["assumptions"] = list(dict.fromkeys([*mine, *rest]))
-                cached = AskResponse.model_validate(hit)
+                self._remember(
+                    p, None, how_describe(doc, p.model, show_expressions=self._sql_visible(p))
+                )
                 p.emit("kpis", {"kpis": [k.model_dump() for k in cached.kpis]})
                 p.emit("chart", {"visualizations": [v.get("shape") for v in cached.visualizations]})
                 for sentence in split_sentences(cached.answer):  # verified when it was cached
@@ -879,6 +893,32 @@ class AskService:
             )
             self.cache.put(key, p.ctx.tenant_id, entry)
         return resp
+
+    def _from_cache(self, p: Plan, key: str, hit: dict[str, Any]) -> AskResponse | None:
+        """Rebuild a cached response for this request; ``None`` if the entry is unusable."""
+        try:
+            hit["request_id"] = p.request_id
+            hit["route"] = "cache"
+            routed = replace(p.route, rule="R4", route="cache", deciding_signal="s_cache")
+            saved, p.route = p.route, routed
+            try:
+                fresh = self._provenance(p, cache_key=key).model_dump()
+            finally:
+                p.route = saved
+            prov = dict(hit["provenance"])  # keep the original lineage (queries, versions)
+            for k in ("request_id", "routing", "timings_ms", "cache_key", "policy_fingerprint"):
+                prov[k] = fresh[k]
+            hit["provenance"] = prov
+            hit["cost"] = Cost(paid_calls=0).model_dump()  # a cache hit runs no query
+            # Assumptions that came from the earlier question's wording (persona defaults,
+            # follow-up notes, ignored words) are replaced by this question's own.
+            theirs = set(hit.pop("_question_assumptions", ()))
+            mine = list(p.understanding.assumptions) if p.understanding else []
+            rest = [a for a in hit.get("assumptions", ()) if a not in theirs]
+            hit["assumptions"] = list(dict.fromkeys([*mine, *rest]))
+            return AskResponse.model_validate(hit)
+        except (KeyError, TypeError, ValueError):
+            return None
 
     def _verify(
         self,
@@ -1031,7 +1071,7 @@ class AskService:
         features = self._features(p, route, certified, result, checks, short_check)
         conf = self._confidence(p, route, certified, result, bool(u and u.assumptions), checks)
         self._remember(
-            p.request_id,
+            p,
             {
                 "evidence": bundle,
                 "claims_short": short_check,
@@ -1040,6 +1080,7 @@ class AskService:
                 "checks": checks,
                 "language": language,
             },
+            how_describe(doc, p.model, windows, show_expressions=self._sql_visible(p)),
         )
         sql = (
             tuple(
@@ -1173,13 +1214,57 @@ class AskService:
             "persona": p.persona,
         }
 
-    def _remember(self, request_id: str, item: dict[str, Any]) -> None:
-        self._evidence[request_id] = item
-        while len(self._evidence) > 256:
-            self._evidence.popitem(last=False)
+    def _remember(
+        self, p: Plan, item: dict[str, Any] | None, how: dict[str, Any] | None = None
+    ) -> None:
+        """Keep the last 256 answers' evidence (``evidence()``) and, separately, who asked and
+        the plain-words "how calculated" (UI-01). ``item`` is None for cache hits."""
+        if item is not None:
+            self._evidence[p.request_id] = item
+            while len(self._evidence) > 256:
+                self._evidence.popitem(last=False)
+        doc = p.route.document
+        self._answers[p.request_id] = {
+            "owner": (p.ctx.tenant_id, p.ctx.user_id),
+            "how": how,
+            # Provenance kept for feedback (IF-SYS-118-V01): what was asked and how it was read.
+            "question": p.question.original if p.question else "",
+            "route": p.route.route,
+            "level": p.route.signals.level,
+            "ir_shape": ir_shape(doc),
+            "metric_ids": ir_metric_ids(doc),
+            "ir_hash": ir_hash(doc) if doc is not None else None,
+            "principal": {
+                "tenant_id": p.ctx.tenant_id,
+                "user_id": p.ctx.user_id,
+                "roles": list(p.ctx.roles),
+                "org_unit_ids": list(p.ctx.org_unit_ids),
+                "persona": p.ctx.persona,
+                "locale": p.ctx.locale,
+                "timezone": p.ctx.timezone,
+            },
+        }
+        while len(self._answers) > 256:
+            self._answers.popitem(last=False)
 
     def evidence_for(self, request_id: str) -> dict[str, Any] | None:
         return self._evidence.get(request_id)
+
+    def answer_meta(self, ctx: UserContext, request_id: str) -> dict[str, Any] | None:
+        """Provenance of one of ``ctx``'s recent answers (None for unknown or foreign ids)."""
+        return self._answers.get(request_id) if self.owns_answer(ctx, request_id) else None
+
+    def owns_answer(self, ctx: UserContext, request_id: str) -> bool:
+        meta = self._answers.get(request_id)
+        return meta is not None and meta["owner"] == (ctx.tenant_id, ctx.user_id)
+
+    def how_calculated(self, ctx: UserContext, request_id: str) -> dict[str, Any] | None:
+        """UI-01 drawer for a recent answer of the *same* principal; ``None`` otherwise
+        (an unknown and a foreign request id are indistinguishable)."""
+        if not self.owns_answer(ctx, request_id):
+            return None
+        how = self._answers[request_id]["how"]
+        return {"request_id": request_id, **how} if how is not None else None
 
     def _confidence(
         self,

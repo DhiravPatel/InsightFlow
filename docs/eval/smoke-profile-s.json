@@ -1,0 +1,78 @@
+{
+  "budget": {
+    "p95_s": 1.5,
+    "rss_mb": 1024
+  },
+  "cpu_limit": "not enforced on Darwin (no CPU affinity tool); host has 10 CPUs",
+  "host": "Darwin arm64, 10 CPUs, Python 3.13.11",
+  "measured_at": "2026-11-28",
+  "pass": true,
+  "results": {
+    "T1": {
+      "asks": 30,
+      "cold_s": 0.35,
+      "max_s": 0.062,
+      "ok": true,
+      "open_s": 0.037,
+      "p50_s": 0.038,
+      "p95_ok": true,
+      "p95_s": 0.059,
+      "pass": true,
+      "rss_mb": 70.3,
+      "rss_ok": true,
+      "statuses": {
+        "answered": 30
+      }
+    },
+    "T2": {
+      "asks": 30,
+      "cold_s": 0.543,
+      "max_s": 0.125,
+      "ok": true,
+      "p50_s": 0.067,
+      "p95_ok": true,
+      "p95_s": 0.102,
+      "pass": true,
+      "rss_mb": 80.5,
+      "rss_ok": true,
+      "statuses": {
+        "answered": 30
+      }
+    },
+    "T3": {
+      "asks": 10,
+      "cold_s": 0.077,
+      "max_s": 0.086,
+      "ok": true,
+      "p50_s": 0.063,
+      "p95_ok": true,
+      "p95_s": 0.086,
+      "pages": {
+        "/": 200,
+        "/drift": 200,
+        "/feedback": 200,
+        "/metrics": 200,
+        "login": 303
+      },
+      "pass": true,
+      "rss_mb": 80.3,
+      "rss_ok": true,
+      "statuses": {
+        "answered": 10
+      }
+    },
+    "T4": {
+      "delivered": [
+        "smoke/2026-09/fl.koramangala.html",
+        "smoke/2026-09/mgr.south.html",
+        "smoke/2026-09/vp.ops.html"
+      ],
+      "ok": true,
+      "p95_ok": true,
+      "pass": true,
+      "rss_mb": 71.0,
+      "rss_ok": true,
+      "wall_s": 3.144
+    }
+  }
+}

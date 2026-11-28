@@ -18,14 +18,52 @@ metadata, falling back to reviewed entries in `licence-overrides.toml`.
 | llama-cpp-python | optional local LLM | `[llm]` | MIT | none (not installed in CI: sdist needing C++ build) |
 | pypdf, pdfplumber, python-docx, openpyxl | document extraction | `[docs]` | BSD-3-Clause / MIT / MIT / MIT | none |
 | starlette, fastapi, uvicorn | optional sidecar / studio | `[server]` | BSD-3-Clause / MIT / BSD-3-Clause | loopback listener only |
+| flask (+ werkzeug, jinja2, itsdangerous, click, blinker, markupsafe) | Flask adapter (M18) | `[flask]` | BSD-3-Clause (blinker MIT) | none |
+| django (+ asgiref, sqlparse; tzdata on Windows) | Django adapter (M18) | `[django]` | BSD-3-Clause; lock forks 5.2.19 / 6.1.3 by Python version, reviewed override (ADR-050) | none |
+| cryptography | Ed25519 signing of browser extracts (T5) | `[browser]` | Apache-2.0 OR BSD-3-Clause | none |
+| openapi-spec-validator (+ jsonschema-path, openapi-schema-validator, lazy-object-proxy, pydantic-settings) | validates the OpenAPI 3.1 document in tests | `dev` group | Apache-2.0 (deps Apache-2.0 / BSD-2-Clause / MIT; all pass `make licences`) | none |
+| pg8000 (+ scramp, asn1crypto, python-dateutil) | PostgreSQL connector (M20, ADR-052) | `[postgres]` | BSD-3-Clause (scramp MIT-0, asn1crypto MIT, python-dateutil Apache-2.0 OR BSD-3-Clause) | only to the configured PostgreSQL server |
+| PyMySQL | MySQL connector (M20, ADR-052) | `[mysql]` | MIT | only to the configured MySQL server |
 | statsmodels | optional forecasting | `[forecast]` | BSD-3-Clause | none |
 | ruff, mypy, pytest, hypothesis, types-PyYAML | dev tools | `dev` group | MIT / MIT / MIT / MPL-2.0 / Apache-2.0 | none |
 | hatchling | build backend | build | MIT | none |
 
 Not chosen: `hnswlib` (no wheels for current Pythons; sqlite-vec covers the `[vector]` extra);
-`psycopg` (LGPL-3.0, outside the allow-list; see ADR-008 for PostgreSQL options).
+`psycopg` (LGPL-3.0, outside the allow-list; see ADR-008 for PostgreSQL options);
+`mysqlclient` (GPL-2.0) and `mysql-connector-python` (GPL-2.0 with the FOSS exception), both
+outside the allow-list, so the MySQL connector uses the pure-Python, MIT-licensed PyMySQL
+(ADR-052). The release SBOM (`make release-dry-run`, `sbom.cdx.json`) lists every locked
+component with its scope (runtime, optional extra, dev-only) and licence.
 
-TypeScript: the pnpm workspace has no dependencies yet.
+## TypeScript workspace (M17)
+
+Gate: `make ts-licences` (`scripts/check_node_licences.py`) classifies every installed package
+from `pnpm licenses list --json` with the same SPDX evaluator and allow-list as the Python gate
+(runtime and dev): 136 package versions, 0 not allowed (2026-11-28, after M19). Licences present: MIT,
+ISC, BSD-3-Clause, BSD-2-Clause, Apache-2.0, MPL-2.0 (axe-core, @axe-core/playwright: test
+only), 0BSD (tslib), Unlicense (robust-predicates, via vega). Versions are pinned exactly in
+the package manifests and locked in `pnpm-lock.yaml`.
+
+| Package | Version | Why | Where | Licence | Network calls |
+|---|---|---|---|---|---|
+| vega, vega-lite, vega-embed, vega-interpreter | 5.33.1, 5.23.0, 6.29.0, 1.2.1 | chart rendering of contract Vega-Lite specs | `@insightflow/ui` runtime (bundled in the Web Component) | BSD-3-Clause | none: loader refuses all loads (ADR-049) |
+| react, react-dom | 19.3.1 (peer `>=18.2 <20`) | `<InsightAsk>` | `@insightflow/ui` peer; bundled in the Web Component | MIT | none |
+| typescript | 5.9.3 | compiler | dev | Apache-2.0 | none |
+| @types/node, @types/react, @types/react-dom | 22.20.7, 19.3.3, 19.3.0 | types | dev | MIT | none |
+| esbuild | 0.28.2 | bundler | dev (postinstall fetches nothing: platform binary comes as an npm optional dependency) | MIT | none at build time |
+| ajv | 8.20.0 | cross-check of the SDK's runtime validator | dev (tests) | MIT | none |
+| @playwright/test | 1.65.1 | browser tests | dev (uses the cached Chromium 1255; `playwright install` would download it once) | Apache-2.0 | test runner only talks to the loopback test server |
+| @axe-core/playwright | 4.14.1 | WCAG 2.2 AA checks | dev | MPL-2.0 | none |
+| @duckdb/duckdb-wasm (+ apache-arrow, qs) | 1.32.0 (latest non-dev release; npm `latest` is a dev build) | browser-only profile engine (M19) | `@insightflow/browser` runtime; the wasm and worker are served by the host | MIT (apache-arrow Apache-2.0, qs BSD-3) | none by our configuration: extension autoload/autoinstall are turned off (it would otherwise fetch extensions from extensions.duckdb.org, ADR-051) |
+
+`@insightflow/sdk` has **no runtime dependencies** (Node >= 20 built-ins: fetch, crypto,
+streams).
+
+## PHP client (M18)
+
+`packages/php` (`insightflow/client`) has **no dependencies**: PHP >= 8.1 with the bundled
+`json` and `hash` extensions. HTTP uses PHP stream contexts, so `curl` is not needed. No
+Composer packages, no PHPUnit.
 
 Phase 1 (M1–M5) and Phase 2 (M6–M9) added no dependencies; they use only the core set above plus the stdlib.
 

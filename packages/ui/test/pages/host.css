@@ -1,0 +1,2 @@
+body { margin: 2rem; font-family: Georgia, serif; }
+body.branded { --if-color-accent: #6b21a8; --if-radius: 2px; --if-font-family: Georgia, serif; }

@@ -1,0 +1,265 @@
+{
+  "events": [
+    {
+      "event": "accepted"
+    },
+    {
+      "event": "understanding",
+      "request_id": "c4b3018636ba57ed5a1b0482772b11fd",
+      "level": "L2",
+      "normalized": "orders by outlet last month"
+    },
+    {
+      "event": "route",
+      "route": "semantic",
+      "rule": "R10"
+    },
+    {
+      "event": "plan",
+      "ir_hash": "b55220b7bfa44f7e78cf2c57d47ff9bf4cc49c5dab3e461c2e3d9da27d12c0fc",
+      "nodes": [
+        "n1"
+      ]
+    },
+    {
+      "event": "query_started",
+      "node": "n1"
+    },
+    {
+      "event": "kpis",
+      "kpis": []
+    },
+    {
+      "event": "chart",
+      "visualizations": [
+        "S3"
+      ]
+    },
+    {
+      "event": "narrative_delta",
+      "text": "Orders by Outlet (previous month: 2026-09-01 to 2026-10-01): 2 outlet values; highest Koramangala 20, lowest Indiranagar 9."
+    },
+    {
+      "event": "claims_verified",
+      "claims": 7,
+      "removed": 0
+    },
+    {
+      "event": "done",
+      "response": {
+        "contract_version": "2.0",
+        "request_id": "c4b3018636ba57ed5a1b0482772b11fd",
+        "status": "answered",
+        "level": "L2",
+        "route": "semantic",
+        "certified": true,
+        "confidence": {
+          "score": 0.85,
+          "band": "medium",
+          "reasons": [
+            "uncalibrated: no confidence calibration has been fitted yet"
+          ],
+          "calibrated": false
+        },
+        "answer": "Orders by Outlet (previous month: 2026-09-01 to 2026-10-01): 2 outlet values; highest Koramangala 20, lowest Indiranagar 9.",
+        "narrative": {
+          "short": "Orders by Outlet (previous month: 2026-09-01 to 2026-10-01): 2 outlet values; highest Koramangala 20, lowest Indiranagar 9.",
+          "full": "| outlet | orders |\n|---|---|\n| Koramangala | 20 |\n| Indiranagar | 9 |"
+        },
+        "kpis": [],
+        "data": {
+          "columns": [
+            "outlet",
+            "orders"
+          ],
+          "rows": [
+            [
+              "Koramangala",
+              20
+            ],
+            [
+              "Indiranagar",
+              9
+            ]
+          ],
+          "row_count": 2,
+          "truncated": false
+        },
+        "visualizations": [
+          {
+            "shape": "S3",
+            "kind": "bar",
+            "spec": {
+              "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+              "title": "Orders by outlet, previous month: 2026-09-01 to 2026-10-01",
+              "data": {
+                "values": [
+                  {
+                    "outlet": "Koramangala",
+                    "outlet__key": 1,
+                    "orders": 20
+                  },
+                  {
+                    "outlet": "Indiranagar",
+                    "outlet__key": 2,
+                    "orders": 9
+                  }
+                ]
+              },
+              "usermeta": {
+                "shape": "S3",
+                "metric_ids": [
+                  "orders"
+                ],
+                "period": "previous month: 2026-09-01 to 2026-10-01",
+                "filters": "",
+                "certified": true,
+                "freshness": "unknown",
+                "badge": null
+              },
+              "config": {
+                "range": {
+                  "category": [
+                    "#0072B2",
+                    "#E69F00",
+                    "#009E73",
+                    "#CC79A7",
+                    "#56B4E9",
+                    "#D55E00",
+                    "#F0E442",
+                    "#000000"
+                  ]
+                },
+                "view": {
+                  "stroke": null
+                }
+              },
+              "mark": {
+                "type": "bar",
+                "tooltip": true
+              },
+              "encoding": {
+                "y": {
+                  "field": "outlet",
+                  "type": "nominal",
+                  "sort": "-x",
+                  "title": "Outlet"
+                },
+                "x": {
+                  "field": "orders",
+                  "type": "quantitative",
+                  "scale": {
+                    "zero": true
+                  },
+                  "axis": {
+                    "title": "Orders",
+                    "labelExpr": "'' + (abs(datum.value) >= 1e7 ? format(datum.value / 1e7, '.2~f') + ' Cr' : abs(datum.value) >= 1e5 ? format(datum.value / 1e5, '.2~f') + ' L' : format(datum.value, ',.4~')) + ''"
+                  }
+                },
+                "color": {
+                  "value": "#0072B2"
+                }
+              }
+            },
+            "data_table_ref": "data",
+            "alt_text": "Bar chart of Orders across 2 rows; highest Koramangala at 20, lowest Indiranagar at 9."
+          }
+        ],
+        "drivers": [],
+        "forecast": null,
+        "citations": [],
+        "provenance": {
+          "request_id": "c4b3018636ba57ed5a1b0482772b11fd",
+          "query_ids": [
+            "3ec13eeb2f4c60e7"
+          ],
+          "ir_hash": "b55220b7bfa44f7e78cf2c57d47ff9bf4cc49c5dab3e461c2e3d9da27d12c0fc",
+          "ir_version": "2.0",
+          "metric_versions": {
+            "orders": 1
+          },
+          "source_ids": [
+            "pos"
+          ],
+          "policy_version": 1,
+          "policy_fingerprint": "f43b4576321c45aa8d75225885d2e1ede5a4b14bec061b1d31672e181a6cdb08",
+          "hierarchy_version": "aa63d93f0eb4f723",
+          "level": "L2",
+          "routing": {
+            "route": "semantic",
+            "rule": "R10",
+            "signals": {
+              "s_cache": false,
+              "s_vql": 0.0,
+              "s_metric": 1.0,
+              "s_table": 0.0,
+              "s_doc": 0.0,
+              "s_multi": 0.0,
+              "s_ambig": 0.0,
+              "s_scope": 1,
+              "injection": false,
+              "level": "L2"
+            },
+            "alternatives": [
+              {
+                "route": "cache",
+                "why_not": "no cached answer for this exact query and data version"
+              },
+              {
+                "route": "verified_query",
+                "why_not": "best verified-query score 0.00 < 0.92"
+              }
+            ],
+            "fallbacks": [],
+            "deciding_signal": "s_metric"
+          },
+          "model": {
+            "tier": 0,
+            "provider": "none",
+            "remote": false
+          },
+          "timings_ms": {},
+          "cache_key": "66354d08ed6cc0082f247f435968b0534f2c10bd55ff60c5ef8bc207d4838f13"
+        },
+        "assumptions": [
+          "time window: previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+          "results are limited to your organization scope",
+          "orders applies its definition filters: bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+        ],
+        "limitations": [],
+        "follow_up_questions": [],
+        "sql": [],
+        "actions": [
+          {
+            "type": "feedback",
+            "label": "Was this helpful?",
+            "dimension": null
+          },
+          {
+            "type": "drill",
+            "label": "by Item",
+            "dimension": "item"
+          },
+          {
+            "type": "drill",
+            "label": "by Category",
+            "dimension": "category"
+          },
+          {
+            "type": "drill",
+            "label": "by Order channel",
+            "dimension": "channel"
+          }
+        ],
+        "clarification": null,
+        "cost": {
+          "queries": 2,
+          "rows_scanned_estimate": null,
+          "model_tier_used": 0,
+          "tokens_local": 0,
+          "paid_calls": 0
+        }
+      }
+    }
+  ]
+}

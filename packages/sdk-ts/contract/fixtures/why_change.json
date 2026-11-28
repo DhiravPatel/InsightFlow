@@ -1,0 +1,322 @@
+{
+  "case": {
+    "persona": "manager",
+    "question": "why did net sales change last month"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "a1bc7a929bb944df6edccdb85f9971f8",
+    "status": "answered",
+    "level": "L6",
+    "route": "agentic",
+    "certified": true,
+    "confidence": {
+      "score": 0.8,
+      "band": "medium",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted for this route",
+        "template why_change"
+      ],
+      "calibrated": false
+    },
+    "answer": "Net sales rose from ₹22,510.39 (2026-08-01 to 2026-09-01) to ₹26,465.37 (2026-09-01 to 2026-10-01), a change of +₹3,954.98 (+17.6%). Largest contributor by Outlet: Koramangala +₹2,314.99.",
+    "narrative": {
+      "short": "Net sales rose from ₹22,510.39 (2026-08-01 to 2026-09-01) to ₹26,465.37 (2026-09-01 to 2026-10-01), a change of +₹3,954.98 (+17.6%). Largest contributor by Outlet: Koramangala +₹2,314.99.",
+      "full": "Observed\nNet sales rose from ₹22,510.39 (2026-08-01 to 2026-09-01) to ₹26,465.37 (2026-09-01 to 2026-10-01), a change of +₹3,954.98 (+17.6%).\n\nDrivers by Outlet (the largest members moving with the change account for 100.0% of it; the others offset part of it)\n- Koramangala: ₹12,575.70 to ₹14,890.69 (+₹2,314.99, 58.5% of the change)\n- Indiranagar: ₹9,934.69 to ₹11,574.68 (+₹1,639.99, 41.5% of the change)\n\nWithin Koramangala, by Order channel\n- TKW: +₹1,269.85\n- SWG: +₹460.59\n- ZMT: +₹298.69\n\nUnexplained remainder: ₹0.00.\n\nData completeness: 29 and 30 source rows in the earlier and the later period.\n\nHypotheses (not verified)\nHypothesis (not verified): the change is concentrated in Koramangala (Outlet); a local event, a staffing change or a data-capture gap there is worth checking."
+    },
+    "kpis": [
+      {
+        "label": "Net sales",
+        "value": 26465.37,
+        "unit": "currency",
+        "currency": "INR",
+        "delta": 3954.9799999999996,
+        "delta_pct": 17.56957564928906,
+        "period": "previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+        "metric_id": "net_sales"
+      }
+    ],
+    "data": {
+      "columns": [
+        "dimension",
+        "member",
+        "before",
+        "after",
+        "contribution",
+        "share_of_change"
+      ],
+      "rows": [
+        [
+          "outlet",
+          "Koramangala",
+          12575.7,
+          14890.69,
+          2314.99,
+          0.5853354504953249
+        ],
+        [
+          "outlet",
+          "Indiranagar",
+          9934.69,
+          11574.68,
+          1639.9899999999998,
+          0.41466454950467513
+        ]
+      ],
+      "row_count": 2,
+      "truncated": false
+    },
+    "visualizations": [
+      {
+        "shape": "S11",
+        "kind": "waterfall",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "title": "Net sales: change by outlet, 2026-08-01 to 2026-09-01 to 2026-09-01 to 2026-10-01",
+          "data": {
+            "values": [
+              {
+                "label": "Before",
+                "start": 0.0,
+                "end": 22510.39,
+                "kind": "total"
+              },
+              {
+                "label": "Koramangala",
+                "start": 22510.39,
+                "end": 24825.379999999997,
+                "kind": "up"
+              },
+              {
+                "label": "Indiranagar",
+                "start": 24825.379999999997,
+                "end": 26465.369999999995,
+                "kind": "up"
+              },
+              {
+                "label": "Unexplained remainder",
+                "start": 26465.369999999995,
+                "end": 26465.369999999995,
+                "kind": "remainder"
+              },
+              {
+                "label": "After",
+                "start": 0.0,
+                "end": 26465.37,
+                "kind": "total"
+              }
+            ]
+          },
+          "usermeta": {
+            "metric_ids": [
+              "net_sales"
+            ],
+            "period": "previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+            "method": "additive",
+            "shape": "S11"
+          },
+          "config": {
+            "range": {
+              "category": [
+                "#0072B2",
+                "#E69F00",
+                "#009E73",
+                "#CC79A7",
+                "#56B4E9",
+                "#D55E00",
+                "#F0E442",
+                "#000000"
+              ]
+            },
+            "view": {
+              "stroke": null
+            }
+          },
+          "mark": {
+            "type": "bar",
+            "tooltip": true
+          },
+          "encoding": {
+            "x": {
+              "field": "label",
+              "type": "nominal",
+              "sort": null,
+              "title": null
+            },
+            "y": {
+              "field": "start",
+              "type": "quantitative",
+              "scale": {
+                "zero": true
+              },
+              "axis": {
+                "labelExpr": "'₹' + (abs(datum.value) >= 1e7 ? format(datum.value / 1e7, '.2~f') + ' Cr' : abs(datum.value) >= 1e5 ? format(datum.value / 1e5, '.2~f') + ' L' : format(datum.value, ',.4~')) + ''",
+                "title": null
+              }
+            },
+            "y2": {
+              "field": "end"
+            },
+            "color": {
+              "field": "kind",
+              "type": "nominal",
+              "legend": null,
+              "scale": {
+                "domain": [
+                  "total",
+                  "up",
+                  "down",
+                  "remainder"
+                ],
+                "range": [
+                  "#0072B2",
+                  "#009E73",
+                  "#D55E00",
+                  "#9AA5B1"
+                ]
+              }
+            }
+          }
+        },
+        "data_table_ref": "drivers",
+        "alt_text": "Net sales rose from ₹22,510.39 (2026-08-01 to 2026-09-01) to ₹26,465.37 (2026-09-01 to 2026-10-01), a change of +₹3,954.98 (+17.6%). Largest contributor by Outlet: Koramangala +₹2,314.99."
+      }
+    ],
+    "drivers": [
+      {
+        "dimension": "outlet",
+        "member": "Koramangala",
+        "before": 12575.7,
+        "after": 14890.69,
+        "contribution": 2314.99,
+        "share": 0.5853354504953249,
+        "pct_change": 18.408438496465404,
+        "small_base": false,
+        "mix": null,
+        "rate": null,
+        "level": 1
+      },
+      {
+        "dimension": "outlet",
+        "member": "Indiranagar",
+        "before": 9934.69,
+        "after": 11574.68,
+        "contribution": 1639.9899999999998,
+        "share": 0.41466454950467513,
+        "pct_change": 16.50771186619814,
+        "small_base": false,
+        "mix": null,
+        "rate": null,
+        "level": 1
+      },
+      {
+        "dimension": "channel",
+        "member": "TKW",
+        "within": "Koramangala",
+        "before": 1521.2,
+        "after": 2791.05,
+        "contribution": 1269.8500000000001,
+        "share": 0.5485336869705701,
+        "level": 2
+      },
+      {
+        "dimension": "channel",
+        "member": "SWG",
+        "within": "Koramangala",
+        "before": 2429.0,
+        "after": 2889.59,
+        "contribution": 460.59000000000015,
+        "share": 0.19895982272061657,
+        "level": 2
+      },
+      {
+        "dimension": "channel",
+        "member": "ZMT",
+        "within": "Koramangala",
+        "before": 2443.31,
+        "after": 2742.0,
+        "contribution": 298.69000000000005,
+        "share": 0.12902431543980755,
+        "level": 2
+      }
+    ],
+    "forecast": null,
+    "citations": [],
+    "provenance": {
+      "request_id": "a1bc7a929bb944df6edccdb85f9971f8",
+      "query_ids": [
+        "f3f7d354e8ce9ec3",
+        "523a3c64555be470",
+        "d85b05dd6589b397"
+      ],
+      "ir_hash": "74750f1e4af4057ed7347bd55fb60a4d8edf5b0e0acb6578d6ad3266ad3afaba",
+      "ir_version": "2.0",
+      "metric_versions": {
+        "net_sales": 1
+      },
+      "source_ids": [],
+      "policy_version": 1,
+      "policy_fingerprint": "f43b4576321c45aa8d75225885d2e1ede5a4b14bec061b1d31672e181a6cdb08",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L6",
+      "routing": {
+        "route": "agentic",
+        "rule": "R7",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 1.0,
+          "s_table": 0.0,
+          "s_doc": 0.0,
+          "s_multi": 1.0,
+          "s_ambig": 0.0,
+          "s_scope": 1,
+          "injection": false,
+          "level": "L6"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "level"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": null
+    },
+    "assumptions": [
+      "time window: 2 months ending with the previous month: 2026-08-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+      "results are limited to your organization scope",
+      "net_sales applies its definition filters: bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+    ],
+    "limitations": [],
+    "follow_up_questions": [],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 3,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

@@ -1,6 +1,375 @@
 # Progress
 
-## Current state: Phase 6 (M16, ten more domain packs) complete, awaiting review. Nothing committed: the user commits.
+## Current state: Phase 10 (M20, hardening) complete, awaiting review. Nothing committed: the user commits.
+
+Date: 2026-11-28. Same host (macOS arm64, 10 CPUs). Response contract and IR schema
+**unchanged**.
+
+New since Phase 9:
+- **Python extras:** `[postgres]` (pg8000 1.31.6 BSD-3-Clause; scramp MIT-0, asn1crypto
+  MIT) and `[mysql]` (PyMySQL 1.2.4 MIT).
+- **CLI:** `restore`, `bugreport`.
+- **DSN reference:** `secretfile:`.
+- **Sidecar:** `/v1/metrics` (opt-in) and SIGHUP reload.
+- **Make targets:** `fault`, `compat`, `smoke`, `release-dry-run`.
+- **Docs:** [operations runbook](guides/operations.md), ADR-052 and ADR-053.
+
+### What Phase 10 added
+
+| Area | Modules | What works |
+|---|---|---|
+| PostgreSQL / MySQL (IF-SYS-011, -012) | `catalog/connectors/{postgres,mysql}.py`, `compile/dialects.py` | Read-only in two layers even with a write-capable credential; server-side deadlines and cancel; stable error codes; reconnect after an outage; `pg_constraint` introspection. |
+| Compatibility matrix | `scripts/compat_matrix.py`, [compatibility.md](compatibility.md) | 12 packs × 5 sources measured. |
+| Fault injection (IF-SYS-082) | `tests/fault/`, `catalog/store.py` (`restore`), `cache/answer_cache.py`, `api/ask.py` | Crash, migration kill, store and cache corruption, source loss, server outage, stuck query, credential rotation. |
+| Release dry run (IF-SYS-088, -089, ZC-05) | `scripts/release_dry_run.py` | Reproducible wheel + sdist, clean offline install, CycloneDX 1.5 SBOM, licence reports, attestation, `release.json`, `SHA256SUMS`. |
+| T1–T4 smoke on the profile S budget (VIII.8) | `scripts/smoke_topologies.py`, [smoke-profile-s.md](eval/smoke-profile-s.md) | Each topology as its own process; peak RSS via `wait4`; latency p50/p95. |
+| Operations (ZC-OPS-01/03/05/08, ZC-07) | `obs/metrics.py`, `integrations/sidecar.py`, `cli/bugreport.py`, `connectors/base.py` | Prometheus metrics, SIGHUP / `reload_secrets()` with `secretfile:`, redacted bug report, restore. |
+
+### Measured results (this machine, 2026-11-28)
+
+| Check | Result |
+|---|---|
+| Python suite `make test` / `make test-offline` | `make test` (online, while eval + Playwright shared the CPU): 1288 passed, 1 skipped (OS-block test runs only offline), **1 failed**: the SQLite cancel race listed under defects, now fixed with a regression test (contract file 41/41 after). `make test-offline` (sandbox-exec) after the fix: **1291 passed**, 0 failed, in 14.5 min |
+| Fault injection, local (`tests/fault/test_fault_injection.py`) | **12 passed in 21 s.** See "Fault injection, local" below. |
+| Fault injection, servers (`tests/fault/test_server_faults.py`) | **8 passed** (4 tests × PostgreSQL 18.3 and MySQL 9.5.0). See "Fault injection, servers" below. |
+| Connector suites | 22 tests × {PG 14, PG 18, MySQL}: read-only with a write-capable credential (INSERT/DELETE/CREATE/UPDATE refused, row count unchanged), privilege reports, deadline + cancel < 5 s, introspection, DSN redaction, `ask()` answers equal the SQLite reference, row scope enforced on the server. Matrix: 36 tests. |
+| Compatibility matrix | SQLite, DuckDB 2.0.1, PostgreSQL 14.21, PostgreSQL 18.3, MySQL 9.5.0: **819/819** golden metric tests each, 12 packs ([compatibility.md](compatibility.md)) |
+| Release dry run (`make release-dry-run`, offline, 15 s) | See "Release dry run" below. |
+| T1–T4 smoke (`make smoke`, offline) | All four pass the budget (≤ 1 GB, p95 ≤ 1.5 s). See the per-topology table below. |
+| Ops (`tests/integration/test_ops.py`, 7 tests) | See "Operations tests" below. |
+| Gates | `make licences` 92 packages all allowed; `make ts-licences` 136 versions, 0 not allowed; `make doctor` zero-cost PASS; `make contract-check` unchanged |
+| Lint / types | ruff, ruff format, `mypy --strict` (165 files) clean |
+| Eval (12 packs, offline) | unchanged, EV-05 no regressions: ACC-T01 93.4% (2364/2530), T03 92.7%, T04 100%, T05 96.9%, T06 10/2770, T09 95.1%, T10 82.0%, T12 0; golden metric tests 819/819, 271 metrics certified, 0 blocked |
+
+**Fault injection, local:**
+- **SIGKILL mid-writes (2 timings):** no acknowledged ask or rating was lost. Integrity
+  `ok`, the audit chain verifies, and answers afterwards are unchanged.
+- **SIGKILL mid-migration:** the store stays at the previous version, the half-built table
+  is absent, and the pre-migration backup is intact. A rerun applies cleanly.
+- **Store damage** (page garbage, truncation, header overwrite): `IF-STORE-CORRUPT`, then
+  `insightflow restore`; the damaged file is kept aside and answers match.
+- **Bad backups:** refused.
+- **Answer cache:** a corrupt or truncated file is set aside and rebuilt. A damaged entry
+  is dropped, never served.
+- **Source file:** a vanished file gives "could not answer" and recovers when it is
+  restored. A garbage file fails closed.
+
+**Fault injection, servers:**
+- **Outage mid-session:** each failure took < 15 s. After the restart, the same client
+  answers again with identical rows, and the session is still read-only.
+- **Source down at first use:** recovers.
+- **Stuck query** (table lock held, `max_query_seconds: 1.5`): "did not finish in time"
+  within 1–8 s, and the session survives.
+- **Password rotated** at the server and in the secret file: `reload_secrets()` works, and
+  the old password then fails.
+
+**Release dry run:**
+- **Reproducible:** wheel and sdist byte-identical across two builds.
+- **Clean install:** a clean venv from `uv.lock` runs `insightflow 0.1.0` and
+  `doctor --zero-cost` OK.
+- **SBOM:** 254 components (129 required, 57 optional, 68 dev-only). Every shipped
+  component has a licence, none is not allowed, and every npm component has a hash.
+- **Unverified:** 1 platform-only npm optional (`@rollup/rollup-linux-x64-gnu`).
+- **Tests:** 4.
+
+**T1–T4 smoke:**
+
+| Topology | Peak RSS | Warm p95 | Notes |
+|---|---|---|---|
+| T1 embedded | 70.3 MB | 0.059 s | |
+| T2 sidecar | 80.5 MB | 0.102 s | |
+| T3 studio | 80.3 MB | 0.086 s | |
+| T4 run-job | 71.0 MB | | 3 digests delivered in 3.1 s |
+
+CPU is not capped on macOS.
+
+**Operations tests:**
+- **Metrics:** Prometheus text format; `/v1/metrics` 200 when enabled, 404 when off, 403
+  for a browser; no ids or questions.
+- **SIGHUP:** sent to a real sidecar process, it switches the `secretfile:` credential, and
+  a broken reload keeps the old config.
+- **Bug report:** contains no password, env value, IP, home path, tenant, user, question or
+  outlet name. It is mode 0600, refuses to overwrite, and works on a corrupt store.
+
+### Defects found while building this phase (all fixed, with tests)
+
+- **A vanished or unreachable source was reported as an internal error.** The asker saw
+  "Something went wrong" instead of "The data source could not answer". `ConnectorError` is
+  now handled with the other source failures and counted in a metric.
+- **No reconnect.** After a database restart, the PostgreSQL and MySQL connectors kept the
+  dead session forever. They now reconnect once per call and re-apply the read-only
+  settings. Admin shutdown (`57P0x`) and closed sockets map to `IF-SOURCE-UNAVAILABLE`.
+- **A corrupt answer-cache file made `open()` fail.** That took down the whole client,
+  although the cache is disposable. A damaged entry could also have raised during
+  validation, after the route had already been switched to "cache".
+- **Connector correctness, found by the server suites:**
+  - wrong-password DSNs were not refused (the test server used trust auth);
+  - SELECT-only roles saw no primary or foreign keys;
+  - MySQL rounded divisions to 4 decimal places;
+  - MySQL rejected ambiguous `ORDER BY` in multi-CTE queries;
+  - the gateway refused date nodes;
+  - BIGINT fixture loads failed;
+  - the reserved table name `lines` broke loading.
+- **Driver version.** The reported driver version came from `pymysql.__version__` (2.2.8);
+  it now comes from the distribution metadata (1.2.4).
+- **SQLite cancel reported as a timeout under load.** The cancel callback interrupted the
+  connection without recording why. When the interrupt landed before the progress handler
+  ran (CPU contention during the full suite), a user cancel came back as
+  `IF-EXEC-TIMEOUT`. The reason is now recorded first. A deterministic regression test
+  makes the progress handler too sparse to run; it fails before the fix and passes after.
+
+### Honesty notes
+
+- **Not profile S hardware.** The T1–T4 smoke ran on the dev Mac (10 CPUs, CPU not
+  capped; macOS has no affinity tool). Memory was measured, not capped. A real 2 vCPU /
+  1 GB run is still owed (ADR-053 item 8).
+- **Data size.** The tiny RST fixture was used. The 50-user, 1–10 M-row sizing benchmark
+  (VIII.6) has not been run.
+- **Compatibility.** PostgreSQL 15–17, MySQL 8.0/8.4 and MariaDB are not measured; MySQL
+  older than 8.0.17 is unsupported.
+- **Release.** Nothing is signed or published. The SBOM is not validated against the
+  CycloneDX schema, and there is no vulnerability scan (an offline advisory DB would be
+  needed).
+- **Not built:** ZC-OPS-04 (webhook alerting), ZC-OPS-07 (idle-window refresh), SEC2-06
+  (differencing heuristics), SEC2-10 (export permission / watermark).
+- **Not addressed:** IF-SYS-097 as its own sweep.
+- **Partial rows.** IF-SYS-081/082/083/087/088/089 stay `partial`: the M20 exit criteria are
+  met, but the v1 R01–R25 generic controls are not all evidenced.
+
+### Known failures
+
+- **Unexplained hang, seen once.** The first run of `tests/fault/test_server_faults.py`
+  passed 6/6 tests in 33 s, then the pytest process stayed alive about 10 minutes, with
+  its PostgreSQL test server still up and one `if_ro` backend in `PARSE`. Two reruns exited
+  in 33 s and 32 s. Teardown is now bounded (`pg_ctl -t 30`, then SIGKILL of the
+  postmaster). The root cause is not identified.
+
+### Decisions awaiting sign-off
+
+- **ADR-052 item 7:** compatibility scope.
+- **ADR-053 item 4:** connector failures shown as source failures.
+- **ADR-053 item 5:** self-generated, unsigned SBOM; platform-only npm optional listed as
+  unverified.
+- **ADR-053 item 8:** profile S measured on this host.
+
+### Next step
+
+The roadmap's milestones are complete. Suggested follow-ups:
+- the real profile S run;
+- PostgreSQL 15–17 and MySQL 8.x in CI;
+- signing and publishing (PyPI, npm);
+- ZC-OPS-04, ZC-OPS-07, SEC2-06 and SEC2-10.
+
+## Phase 9 (complete): M19, feedback loop + drift + Studio + browser profile
+
+Date: 2026-11-28. Same host. Response contract and IR schema **unchanged**. New: Python extra
+`[browser]` (`cryptography`, already in the lock), npm package `@duckdb/duckdb-wasm` 1.32.0
+(MIT), config section `improvement`, migration 0007 (feedback provenance, fixes, corpus,
+replays, quarantine), CLI `feedback triage`, `fix`, `corpus`, `studio`, `extract`.
+
+### What Phase 9 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Feedback capture (IF-SYS-118-V01) | `api/ask.py`, `api/client.py`, migration 0007 | Ratings carry the answer's question, route, IR shape and hash, metrics, the asker's identity and an optional corrected interpretation; unanswered answers can be rated. |
+| Triage (V02) | `client.feedback_triage`, Studio | Clusters by IR shape, metric set and reason, with counts and examples. |
+| Fixes (V03) and regression guard (V04) | `improve/{fixes,overlays,replay,corpus}.py` | Five fix kinds, each with a golden case; overlays on the owner YAML; sandbox replay before activation; four-eyes. |
+| Drift and calibration (ACC-M19, IF-SYS-111-V04) | `improve/drift.py`, `corpus replay` | Alerts on accuracy drop, new confident-wrong cases and ECE drift; optional re-fit. |
+| Schema impact (ACC-M20) | `improve/impact.py`, `client.discover` | Quarantines affected metrics, verified queries and cases until re-validated. |
+| Studio (T3) | `integrations/studio.py`, `insightflow studio` | Metrics, feedback, fixes, drift and ask pages on loopback; session token, Host check, CSRF. |
+| Browser profile (T5, IF-SYS-116) | `browser/extract.py`, `packages/browser` | Signed, expiring, pre-filtered typed-CSV extracts; DuckDB-WASM runs the server-compiled SQL. |
+
+### Measured results (this machine, 2026-11-28)
+
+| Check | Result |
+|---|---|
+| Python suite `make test` / `make test-offline` | 1199 passed + 1 skipped (OS-block test runs only offline) / **1200 passed** (sandbox-exec) |
+| Feedback loop | 12 tests: provenance; triage clusters (3 and 1); proposal validation incl. SM-02 collisions; four-eyes; synonym fix end to end (answer appears, case joins corpus, feedback marked triaged, owner YAML untouched); clarification rule; a fix that breaks a corpus case is **blocked** and nothing changes live; a fix whose own case fails is blocked; metric_version v2 needs re-certification; a wrong definition is blocked by golden tests; value alias and verified query fixes; corpus accepts only passing cases |
+| Drift / impact | 5 tests: synthetic drift fires regression, confident-wrong and calibration alerts; sandbox replay recorded and leaves the live cache alone; a real certification loss is detected (100-point drop); dropping `bills.discount_amount` quarantines `net_sales` and its derived metrics and the case naming it, while `covers` stays certified |
+| Studio | 8 Python tests (session, DNS rebinding 421, CSRF, cross-origin and `Origin: null` 403, CSP, triage → propose → four-eyes → approve, golden tests) + 4 Playwright tests with axe WCAG 2.2 AA: 0 violations on all six pages |
+| Browser profile | 9 Python tests (signature, expiry, row scope for frontline/manager/VP, no customer data or unexported keys, server parity 15/15 in DuckDB, size cap, secrets scan) + 6 Playwright tests: **18/18** answers in DuckDB-WASM equal the server's, tampered/re-keyed/expired/oversize/bad-key refused, no request leaves the origin |
+| TS suites, also under `run-offline.sh` | SDK 162; UI 29; Studio UI 4; browser 6 |
+| npm licence gate | 136 package versions, 0 not allowed |
+| Lint / types | ruff, ruff format, `mypy --strict` (161 files) clean |
+| Eval (12 packs, offline) | unchanged, EV-05 no regressions: ACC-T01 93.4% (2364/2530), T03 92.7%, T04 100%, T05 96.9%, T06 10/2770, T09 95.1%, T10 82.0%, T12 0 |
+
+### Defects found while building this phase (all fixed, with tests)
+
+- **Feedback on unanswered answers.** Abstained, unsupported and clarification answers
+  offered a "Was this helpful?" action, but the engine refused the rating.
+- **Fixes and versioning.** A synonym fix would have tripped the "definition changed
+  without a version bump" guard in two places: model load and golden-test recording.
+- **Stale normalizer cache.** The cache ignored vocabulary changes, so a new synonym would
+  not have taken effect until restart.
+- **Extract over-exported join keys.** `customer_id` and `captain_id` were shipped although
+  the tables they point to are not exported.
+- **Hidden network call.** DuckDB-WASM fetched the Parquet extension from
+  `extensions.duckdb.org`. It is now turned off, and extracts are typed CSV.
+- **Studio forms refused.** `Referrer-Policy: no-referrer` made Chromium send
+  `Origin: null`, so every Studio form was refused.
+- **UI focus stealing.** `<InsightAsk>` moved focus to the answer even after the user had
+  moved it back to the input.
+
+### Honesty notes
+
+- **Browser answers.** The browser answers only the questions compiled into its extract;
+  understanding does not run in the browser (IF-SYS-116-V02 partial, ADR-051).
+- **Extract format.** Typed CSV rather than the specified Parquet (V01 partial; needs
+  sign-off).
+- **Corpus.** The adopter corpus starts empty; drift monitoring is only as good as the
+  cases owners add.
+- **Feedback window.** Provenance and ownership are in memory for the last 256 answers per
+  process.
+- **Quarantine message.** Quarantined metrics answer "uncertified" without naming the
+  schema change.
+
+### Known failures
+
+None.
+
+### Next step
+
+M20: hardening.
+
+- PostgreSQL and MySQL connectors, with the compatibility matrix.
+- The fault-injection suite.
+- SBOM, licence report and attestation on a release dry run.
+- T1–T4 smoke tests on host profile S.
+
+## Phase 8 (complete): M18, integrations + CLI completion + digests
+
+Date: 2026-11-27. Same host (macOS, Python 3.13.11, Node 22.21.1, PHP 8.5.3). Response contract
+and IR schema **unchanged**. New Python optional extras `[flask]`, `[django]` and dev dependency
+`openapi-spec-validator` (BSD-3 / Apache-2.0, no network calls; `docs/dependencies.md`), a
+reviewed licence override for Django's version fork, config sections `mcp` and `digests`,
+migration 0006 (`digest_deliveries`), and the dependency-free PHP client.
+
+### What Phase 8 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Framework adapters (ADR-050) | `integrations/{web,fastapi,flask,django}.py`, `packages/sdk-ts/src/proxy.ts`, `packages/php/src/Endpoint.php` | One browser endpoint for `<insight-ask>` with identical routes, codes and protections on FastAPI, Flask, Django, Node and PHP. |
+| OpenAPI 3.1 | `integrations/openapi.py`, `insightflow openapi`, `packages/sdk-ts/contract/openapi.json` | Generated from the pydantic models; drift-checked; validated; every live response checked against it. |
+| MCP | `integrations/mcp.py`, `insightflow mcp serve` | stdio JSON-RPC (stdlib): `ask`, `list_metrics`, `get_definition`; identity from `mcp.identity`. |
+| CLI completion | `cli/scaffold.py`, `packs/suggest.py`, `cli/main.py` | `init`, `suggest --pack [--map] [--golden-from-fixture]`, `run-job`, `digest lint`, `openapi`, `mcp serve`. |
+| Digests (IF-SYS-117) | `jobs/digests.py`, migration 0006 | Definitions + lint; per-recipient execution under own policy, no cache; self-contained HTML with SVG; file / webhook / mail delivery with idempotency keys and retries. |
+| PHP client | `packages/php/` | `Client` (ask, stream, suggestions, how, feedback, health), `ContextToken`, `Endpoint`; PHP ≥ 8.1, no dependencies. |
+| Adoption path | `scripts/adoption_path.py`, `examples/{python-fastapi,node,php}` | XIII.2 steps 2–8 run end to end and timed; `<insight-ask>` live in three host apps. |
+
+### Measured results (this machine, 2026-11-27)
+
+| Check | Result |
+|---|---|
+| Python suite `make test` / `make test-offline` | 1163 passed + 1 skipped (OS-block test runs only offline) / **1164 passed** (sandbox-exec) |
+| Adapter matrix | **100/100** (20 cases × FastAPI, Flask, Django, Node, PHP): answers equal embedded `ask()`; 401/403/405/413/415/400 codes identical; stream, suggestions, how/feedback ownership |
+| Clients against the real sidecar | TypeScript SDK and PHP `Client`: every case equals embedded `ask()` (PHP: empty JSON objects decode to `[]`, ADR-050) |
+| OpenAPI | valid 3.1 (`openapi-spec-validator`); 7 operations called by `operationId`, every response (200 and 400/401/403/404/413) matches its declared schema |
+| MCP | 15 tests incl. a real stdio subprocess; row scope equals embedded (frontline 1 / manager 2 / VP 5 outlets) |
+| init / suggest | 9 tests: valid zero-cost project; never overwrites; RST pack maps 27/27 metrics onto its fixture with 0 lint errors; renamed table and column need the mapping; fixture golden tests certify on the fixture and fail on other data |
+| Digests | 16 tests: cadence/period (day, week, month, year boundary); lint; three recipients get three scopes and totals, each equal to their own query; no-access recipient skipped; escaped, self-contained HTML; webhook retries (backoff 0.5 s, 1 s) with one idempotency key and a valid HMAC; failed runs recorded and retried; mail through a local SMTP relay |
+| PHP unit tests | 7/7 (`php packages/php/tests/run.php`) |
+| Adoption path (`docs/eval/adoption-path.md`) | steps 2–7 in 21.9 s of machine time (18.6 s of it certifying 27 metrics); step 8 (three hosts started and asked) 3.5 s; all three hosts answer the manager's question identically, certified. **Machine time, not the human time XIII.2 targets.** |
+| SDK / UI | 162/162 node tests; Playwright + axe 29/29; bundle check clean |
+| Lint / types / licences | ruff, ruff format, `mypy --strict` (150 files) clean; `make licences` 88 packages allowed; npm gate 114 allowed |
+| Eval (12 packs, offline) | unchanged, EV-05 no regressions: ACC-T01 93.4% (2364/2530), T03 92.7%, T04 100%, T05 96.9%, T06 10/2770, T09 95.1%, T10 82.0%, T12 0 |
+
+### Honesty notes
+
+- **The adoption path is scripted.** Step 6 certifies metrics with golden tests taken from
+  the pack fixture, which is the stand-in for the adopter's database. Real metric owners
+  write and approve their own tests, and the measured seconds say nothing about human
+  review time.
+- **OpenAPI clients.** "Generated clients pass" is shown with a spec-driven client in the
+  tests; no third-party generator was run (IF-SYS-114-V05 stays partial).
+- **Digests** render HTML only. PDF and PNG would need a new renderer dependency
+  (IF-SYS-117-V03 partial, needs sign-off).
+- **Studio** is deferred to M19 (ADR-050, needs sign-off).
+- **PHP streaming.** The PHP endpoint buffers streamed answers, so the browser sees the
+  events only at the end.
+- **Test isolation.** The new suites share an RST environment, `kit_env`, that is separate
+  from the original suites. On their first full run they had polluted the answer cache of
+  the shared env, and an existing conversation test failed on `cache` vs `semantic` route.
+  The existing test was not changed.
+- **Leaked processes.** `php -S` workers outlived `terminate()`; both launchers now stop
+  the whole process group.
+
+### Known failures
+
+None.
+
+### Next step
+
+M19: Studio (metric review and approval on loopback), the browser profile (T5, WASM parity on
+L1–L5) and the feedback-to-fix loop (IF-SYS-118).
+
+## Phase 7 (complete): M17, sidecar + TypeScript SDK + UI kit
+
+Date: 2026-11-27. Same host (macOS, Node 22.21.1, Python 3.13). Response contract and IR schema
+**unchanged** (the TS types are generated from them). New: npm dev/runtime packages for the
+TypeScript workspace (all permissive or MPL-2.0, `docs/dependencies.md`), metadata migration
+0005 (`answer_feedback`), CLI `insightflow sidecar`. No new Python dependency.
+
+### What Phase 7 added
+
+| Area | Modules | What works |
+|---|---|---|
+| UI support in the client | `api/suggest.py`, `api/how.py`, `api/client.py`, `catalog/store.py`, migration 0005 | `suggestions()` (active verified queries + persona KPI set, filtered by metric and dimension grants); `how_calculated()` (IR in plain words, no SQL, owner only); `record_feedback()` (stored erasably; the audit chain records no free text). |
+| Sidecar T2 (ADR-048) | `integrations/sidecar.py`, `integrations/tokens.py`, `cli sidecar` | Starlette app with the routes listed in ADR-048. Loopback/Unix socket only, browser requests refused, identity only from an HS256 context token (stdlib), typed error codes and HTTP status mapping, body caps. |
+| Contract export | `scripts/export_contract.py`, `packages/sdk-ts/contract/`, `src/contract.generated.ts`, `src/schema.generated.ts` | JSON Schema 2020-12, TS interfaces and 12 real fixtures (every route family) from the pydantic models; `--check` drift test in pytest. |
+| `@insightflow/sdk` | `packages/sdk-ts/src/` | Loopback-only client: ask, stream (SSE), explain, suggestions, how, feedback, health. Token signing, deadlines, cancellation, GET-only retry, runtime contract validation. `createAskHandler` (Fetch API) + `toNodeListener`. No runtime dependencies. |
+| `@insightflow/ui` (ADR-049) | `packages/ui/src/` | `<InsightAsk>` React and `<insight-ask>` Web Component; en/hi messages, RTL, keyboard, theme tokens, hardened Vega-Lite rendering with table toggle. |
+| Gates | `scripts/check_node_licences.py`, `packages/ui/scripts/check-bundle.mjs`, Makefile `ts-*`, `contract*` | npm licence gate on the Python SPDX policy; static bundle scan; offline runs of both TS suites. |
+
+### Measured results (this machine, 2026-11-27)
+
+| Check | Result |
+|---|---|
+| Python suite `make test` / `make test-offline` | 1016 passed + 1 skipped (OS-block test, runs only offline) / **1017 passed** (sandbox-exec) |
+| New Python tests | token verifier 40 (incl. 300-example bit-flip property), sidecar 44, UI support 12, cross-language 1, contract drift 1 |
+| T2 = T1 | 10 cases + 1 follow-up over every route family (semantic, cache, RAG, agentic, clarify, abstain, deny): sidecar JSON equals in-process `ask()` after removing request ids and timings, from Python **and** from the TS SDK (token signed in TS, verified in Python) |
+| SDK `node --test` | **162/162** (contract fixtures: SDK validator agrees with Ajv 2020-12 on 12 fixtures and 14 mutations each; SSE split at every byte; client timeouts, abort, retry, errors; proxy CSRF, body caps, identity stripping); also 162/162 under `run-offline.sh` |
+| UI Playwright + axe | **29/29** (React and Web Component × 13 states with axe WCAG 2.2 A/AA tags: 0 violations), also 29/29 under `run-offline.sh`; strict page CSP (no `unsafe-eval`, `connect-src 'self'`) with 0 violations; negative control proves the CSP and the request guard both fire |
+| Bundle check | `insight-ask.js` 1130 KiB minified, `index.js` 35 KiB; 0 CDN references, 0 remote imports |
+| npm licence gate | 114 package versions, 0 not allowed |
+| Lint / types | ruff, ruff format, `mypy --strict` (140 files) clean; `tsc --strict` clean for both packages |
+| Eval (12 packs, offline) | unchanged from Phase 6, EV-05 no regressions: ACC-T01 93.4% (2364/2530), T03 92.7%, T04 100%, T05 96.9%, T06 10/2770, T09 95.1%, T10 82.0%, T12 0; 819/819 golden metric tests pass across the 12 packs |
+
+### Honesty notes
+
+- **Accessibility.** The evidence is automated: axe plus keyboard and focus tests. There has
+  been no manual screen-reader audit, and axe does not test every WCAG criterion.
+- **Hindi strings.** Written for this repository; not yet reviewed by a native speaker.
+- **UI test data.** The UI tests use a fake host endpoint that serves real contract fixtures
+  exported from the RST pack. A real browser talking to the real Python sidecar is covered
+  only for the SDK, through Node, not through a browser.
+- **"How calculated" and feedback** depend on in-memory answer ownership: the last 256
+  answers per process. After a restart, older answers return 404 / `IF-REQUEST-UNKNOWN`
+  (ADR-048).
+- **Deferred to M18 (IF-SYS-114-V03 stays partial):**
+  - OpenAPI 3.1;
+  - the FastAPI, Django and Flask adapters;
+  - the PHP client;
+  - `init` and `studio`;
+  - the MCP server.
+- **ECharts.** Supported only through the `renderChart` adapter prop; no ECharts build is
+  shipped.
+
+### Known failures
+
+None.
+
+### Next step
+
+M18: integrations and CLI completion. That covers:
+
+- the FastAPI, Django and Flask adapters (same routes as the sidecar);
+- OpenAPI 3.1;
+- the PHP client;
+- `init` and `studio`;
+- MCP;
+- the one-day adoption path timed end to end.
+
+## Phase 6 (complete): M16, ten more domain packs
 
 Date: 2026-11-27. Same host and toolchain. **No new package dependency.** Response contract
 and IR schema **unchanged**. All twelve Part XVI packs now exist.

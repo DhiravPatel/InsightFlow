@@ -1,0 +1,246 @@
+{
+  "case": {
+    "persona": "vp",
+    "question": "daily orders last week"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "730471ffd1e4c413ad4ce5b6043a45b4",
+    "status": "answered",
+    "level": "L5",
+    "route": "semantic",
+    "certified": true,
+    "confidence": {
+      "score": 0.85,
+      "band": "medium",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted yet"
+      ],
+      "calibrated": false
+    },
+    "answer": "Orders by period (previous week: 2026-10-05 to 2026-10-12): 5 periods; latest 2026-10-11: 2; highest 2026-10-07: 4.",
+    "narrative": {
+      "short": "Orders by period (previous week: 2026-10-05 to 2026-10-12): 5 periods; latest 2026-10-11: 2; highest 2026-10-07: 4.",
+      "full": "Summary: Orders by period (previous week: 2026-10-05 to 2026-10-12): 5 periods; latest 2026-10-11: 2; highest 2026-10-07: 4.\n\n| period | orders |\n|---|---|\n| 2026-10-05 | 2 |\n| 2026-10-07 | 4 |\n| 2026-10-08 | 1 |\n| 2026-10-10 | 4 |\n| 2026-10-11 | 2 |"
+    },
+    "kpis": [],
+    "data": {
+      "columns": [
+        "period",
+        "orders"
+      ],
+      "rows": [
+        [
+          "2026-10-05",
+          2
+        ],
+        [
+          "2026-10-07",
+          4
+        ],
+        [
+          "2026-10-08",
+          1
+        ],
+        [
+          "2026-10-10",
+          4
+        ],
+        [
+          "2026-10-11",
+          2
+        ]
+      ],
+      "row_count": 5,
+      "truncated": false
+    },
+    "visualizations": [
+      {
+        "shape": "S5",
+        "kind": "line",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "title": "Orders, previous week: 2026-10-05 to 2026-10-12",
+          "data": {
+            "values": [
+              {
+                "period": "2026-10-05",
+                "orders": 2
+              },
+              {
+                "period": "2026-10-07",
+                "orders": 4
+              },
+              {
+                "period": "2026-10-08",
+                "orders": 1
+              },
+              {
+                "period": "2026-10-10",
+                "orders": 4
+              },
+              {
+                "period": "2026-10-11",
+                "orders": 2
+              }
+            ]
+          },
+          "usermeta": {
+            "shape": "S5",
+            "metric_ids": [
+              "orders"
+            ],
+            "period": "previous week: 2026-10-05 to 2026-10-12",
+            "filters": "",
+            "certified": true,
+            "freshness": "unknown",
+            "badge": null
+          },
+          "config": {
+            "range": {
+              "category": [
+                "#0072B2",
+                "#E69F00",
+                "#009E73",
+                "#CC79A7",
+                "#56B4E9",
+                "#D55E00",
+                "#F0E442",
+                "#000000"
+              ]
+            },
+            "view": {
+              "stroke": null
+            }
+          },
+          "layer": [
+            {
+              "mark": {
+                "type": "line",
+                "point": true,
+                "tooltip": true
+              },
+              "encoding": {
+                "x": {
+                  "field": "period",
+                  "type": "temporal",
+                  "title": "Period"
+                },
+                "y": {
+                  "field": "orders",
+                  "type": "quantitative",
+                  "scale": {
+                    "zero": false
+                  },
+                  "axis": {
+                    "title": "Orders (axis does not start at 0)",
+                    "labelExpr": "'' + (abs(datum.value) >= 1e7 ? format(datum.value / 1e7, '.2~f') + ' Cr' : abs(datum.value) >= 1e5 ? format(datum.value / 1e5, '.2~f') + ' L' : format(datum.value, ',.4~')) + ''"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "data_table_ref": "data",
+        "partial_last_period": false,
+        "alt_text": "Line chart of Orders over 5 periods; latest 2, highest 4."
+      }
+    ],
+    "drivers": [],
+    "forecast": null,
+    "citations": [],
+    "provenance": {
+      "request_id": "730471ffd1e4c413ad4ce5b6043a45b4",
+      "query_ids": [
+        "ce9dff52be740356"
+      ],
+      "ir_hash": "0e40e533a00ed6d0fc6e2e990b350c957190ff16e74d065ebd50c99b201cf872",
+      "ir_version": "2.0",
+      "metric_versions": {
+        "orders": 1
+      },
+      "source_ids": [
+        "pos"
+      ],
+      "policy_version": 1,
+      "policy_fingerprint": "b79f4a951f621418659a1b19280db8b10acbb55585ef1ded8255465ccfb28271",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L5",
+      "routing": {
+        "route": "semantic",
+        "rule": "R10",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 1.0,
+          "s_table": 0.0,
+          "s_doc": 0.0,
+          "s_multi": 0.0,
+          "s_ambig": 0.0,
+          "s_scope": 1,
+          "injection": false,
+          "level": "L5"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "s_metric"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": "7e390700266a7deed7d828ba8e23e861502dae4a9b1ba6b728f19de65a41592c"
+    },
+    "assumptions": [
+      "time window: previous week: 2026-10-05 to 2026-10-12 (end exclusive, Asia/Kolkata)",
+      "orders applies its definition filters: bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+    ],
+    "limitations": [],
+    "follow_up_questions": [
+      "Orders by Outlet",
+      "Orders by Item"
+    ],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      },
+      {
+        "type": "drill",
+        "label": "by Outlet",
+        "dimension": "outlet"
+      },
+      {
+        "type": "drill",
+        "label": "by Item",
+        "dimension": "item"
+      },
+      {
+        "type": "drill",
+        "label": "by Category",
+        "dimension": "category"
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 2,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "case": {
+    "persona": "frontline",
+    "question": "How often should the cash drawer be counted?"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "4c2cf995bfed365729cfdc5fc0b3c88e",
+    "status": "answered",
+    "level": "L1",
+    "route": "rag",
+    "certified": false,
+    "confidence": {
+      "score": 0.562,
+      "band": "low",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted for this route",
+        "answer quotes documents; nothing was computed"
+      ],
+      "calibrated": false
+    },
+    "answer": "Loss-prevention SOP v1, §2.5 Cash handling (effective 2026-01-01): “Count the cash drawer twice a day.” [1]",
+    "narrative": {
+      "short": "Loss-prevention SOP v1, §2.5 Cash handling (effective 2026-01-01): “Count the cash drawer twice a day.” [1]",
+      "full": "Loss-prevention SOP v1, §2.5 Cash handling (effective 2026-01-01): “Count the cash drawer twice a day.” [1]"
+    },
+    "kpis": [],
+    "data": null,
+    "visualizations": [],
+    "drivers": [],
+    "forecast": null,
+    "citations": [
+      {
+        "n": 1,
+        "doc_id": "loss_prevention_sop",
+        "title": "Loss-prevention SOP",
+        "collection": "sop",
+        "version": 1,
+        "status": "current",
+        "effective_from": "2026-01-01",
+        "section": "§2.5 Cash handling",
+        "page": 1,
+        "content_hash": "sha256:77c05e9ae39cb6536918b0f8cf1a3518e41a522f7426f68d9eb70f0d90119af4",
+        "chunk_id": "cc907d4fc539036a22f6",
+        "quote": "Count the cash drawer twice a day.",
+        "suspicious": false
+      }
+    ],
+    "provenance": {
+      "request_id": "4c2cf995bfed365729cfdc5fc0b3c88e",
+      "query_ids": [],
+      "ir_hash": null,
+      "ir_version": null,
+      "metric_versions": {},
+      "source_ids": [
+        "loss_prevention_sop"
+      ],
+      "policy_version": 1,
+      "policy_fingerprint": "9628ffbd844863f24be339dacb957aa691d5897e10d936a581eb1f14f9ba23b0",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L1",
+      "routing": {
+        "route": "rag",
+        "rule": "R13",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 0.0,
+          "s_table": 0.0,
+          "s_doc": 0.0,
+          "s_multi": 0.0,
+          "s_ambig": 0.0,
+          "s_scope": 0,
+          "injection": false,
+          "level": "L1"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "doc_fallback"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": null
+    },
+    "assumptions": [
+      "spelling corrected: counted → count",
+      "ignored words: drawer"
+    ],
+    "limitations": [
+      "uncertified: quoted from documents; no certified metric was computed"
+    ],
+    "follow_up_questions": [],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 0,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

@@ -243,3 +243,24 @@ def test_missing_database_and_unsupported_kind(tmp_path: Path) -> None:
     with pytest.raises(ConnectorError) as e:
         create_connector(ConnectorConfig(id="x", kind="postgres", dsn="env:IF_UNSET"))
     assert e.value.code in ("IF-CONN-UNSUPPORTED", "IF-CONN-DSN-MISSING")
+
+
+def test_sqlite_cancel_is_reported_as_cancel_even_before_the_progress_handler(
+    rst: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (M20): under CPU load the interrupt landed before the progress handler ran,
+    so a cancelled query was reported as IF-EXEC-TIMEOUT. With the progress handler made too
+    sparse to ever run first, the cancel must still be reported as a cancel."""
+    import threading
+
+    from insightflow.catalog.connectors import sqlite as sqlite_mod
+
+    monkeypatch.setattr(sqlite_mod, "_PROGRESS_STEPS", 2**30)
+    c = SQLiteConnector("s", rst.sqlite_path)
+    scope = OperationScope(Limits(timeout_s=30), CancelToken())
+    threading.Timer(0.2, scope.cancel.cancel).start()
+    started = time.monotonic()
+    with pytest.raises(ExecutionError) as e:
+        c.execute(raw(c, _slow_sql(c)), scope)
+    assert e.value.code == "IF-EXEC-CANCELLED"
+    assert time.monotonic() - started < 0.2 + 0.5

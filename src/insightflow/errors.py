@@ -93,3 +93,9 @@ class SafetyError(InsightFlowError):
     """The SQL safety gateway rejected a statement."""
 
     code = "IF-SAFETY-REJECTED"
+
+
+class RequestError(InsightFlowError):
+    """A request argument is malformed or out of bounds (prefix too long, unknown rating)."""
+
+    code = "IF-REQUEST-INVALID"

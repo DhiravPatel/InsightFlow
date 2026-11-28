@@ -15,7 +15,7 @@ fixtures plus the RST/RTL golden cases relevant to the milestone; the accuracy t
 
 Legend: *Part V phase / Part XXI phase* in brackets.
 
-## Status (2026-11-26)
+## Status (2026-11-28)
 
 | Milestone | Status | Exit criteria (measured) | Deferred out of the milestone |
 |---|---|---|---|
@@ -37,6 +37,10 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M15 | complete for templates + Tier 1 adapters | ACC-T05 **100%** (16/16); ACC-T03 **82.3%** (56/68, target 0.85, **not met**); ACC-T04 **87.5%** (14/16, exit criterion 100% **not met**: like-for-like target, metric not modelled); 0 model-authored SQL can reach execution (models emit IR only; fuzz); budgets, re-authorization, checkpoints, trace tested | Real-model accuracy (only a scripted loopback server, ADR-036); ACC-M06 self-consistency; Tier 2 planning; multi-agent; S10/S12–S16 charts; IR Forecast target reference (ADR-033) |
 | P5 accuracy closure | complete | Part XXI phase 16 exit met on the dev set: ACC-T03 **100%** (68/68), ACC-T04 **100%** (16/16), ACC-T05 100%. ACC-T01 **95.1%** (506/532). Phase 12 exit (route ≥ 97%) **not met**: 95.6%. All 19 RST + 18 RTL templates modelled and golden-tested. ACC-M08 allocation reconciles exactly. P34 follow-ups. | 24 unattributable breakdowns refused (ADR-040). Calibration not fittable on a corpus with < 10 errors per route (ADR-043). Hinglish metric-less turn 1. |
 | M16 | complete for 10 packs (declarative) | ECM, SAS, FIN, CRM, INV, HRP, MKT, SUP, MFG, LOG are YAML only. Every pack lints clean (incl. card vocabulary). 648/648 golden metric tests against the Python reference; 216 metrics certified; 135 of 137 cards modelled (2 MEDIAN unsupported). 12-pack golden corpus (3,074 phrasings): ACC-T01 **93.4%**, T03 **92.7%**, T04 **100%**, T05 **96.9%**, T09 95.1% (**not met**), T12 0 | small/medium sizes not run in CI; `snapshot_date` trends slow; MEDIAN; template-generated doc questions; pack upgrade/migration |
+| M17 | complete | Contract tests shared with Python pass (T2 = T1 from Python and from the TS SDK); SDK 162/162; Playwright + axe (WCAG 2.2 AA tags) 29/29, also offline; bundle has no CDN URL; npm licence gate 0 not allowed | Sidecar pulled forward from M18 (ADR-048); OpenAPI, Python framework adapters, PHP client stay M18; manual screen-reader audit |
+| M18 | complete except Studio | Adoption path run end to end and timed on Python (T1), Node and PHP (T2) host apps (docs/eval/adoption-path.md); adapter matrix 100/100 on 5 hosts; T1 = T2 from Python, TS and PHP clients; OpenAPI 3.1 valid and response-checked; MCP stdio; digests per-recipient | Studio (M19, ADR-050); digest PDF/PNG; third-party OpenAPI codegen run |
+| M19 | complete (Studio included) | Feedback-to-fix loop with sandbox regression guard and four-eyes; drift + calibration alerts; schema-change quarantine; Studio (Playwright + axe 0 violations); browser profile parity 18/18 in DuckDB-WASM, refusals for tampered/expired/oversize extracts | Extracts are typed CSV, not Parquet (ADR-051); no in-browser question understanding |
+| M20 | complete; four items need sign-off (ADR-052/053) | Fault-injection suite: 12 local + 8 server tests, no acknowledged write lost to SIGKILL; release dry run offline with byte-identical rebuilds, CycloneDX SBOM (254 components), both licence gates, attestation, SHA256SUMS; T1–T4 within the profile S budget (peak RSS 70–81 MB, warm p95 ≤ 0.18 s) on the dev Mac; PostgreSQL 14/18 and MySQL 9.5 at 819/819 golden tests | Real profile S hardware run; ZC-OPS-04 webhook alerts; ZC-OPS-07 idle-window refresh; SEC2-06/-10; vulnerability scanning; signing and publishing |
 
 
 ---

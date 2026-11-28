@@ -1,0 +1,26 @@
+{
+  "name": "@insightflow/browser",
+  "version": "0.1.0",
+  "description": "Browser-only profile (T5): verify a signed, pre-filtered InsightFlow extract and answer its questions in DuckDB-WASM. No server, no secrets, no CDN.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/types/index.d.ts", "default": "./dist/insightflow-browser.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node scripts/check-bundle.mjs && playwright test"
+  },
+  "dependencies": {
+    "@duckdb/duckdb-wasm": "1.32.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

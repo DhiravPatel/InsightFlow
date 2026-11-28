@@ -1,7 +1,25 @@
 {
   "name": "@insightflow/sdk",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Sidecar client for InsightFlow (not implemented yet; docs/PLAN.md M17).",
-  "license": "Apache-2.0"
+  "version": "0.1.0",
+  "description": "Server-side client for the InsightFlow sidecar (Topology T2): response contract v2, signed context tokens, a Fetch-API proxy handler for <InsightAsk>.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=20" },
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "default": "./dist/src/index.js" },
+    "./contract": { "types": "./dist/src/contract.d.ts", "default": "./dist/src/contract.js" },
+    "./contract/ask-response.schema.json": "./contract/ask-response.schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist/src", "contract", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test --test-reporter=dot \"dist/test/**/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "ajv": "8.20.0",
+    "typescript": "5.9.3"
+  }
 }

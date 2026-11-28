@@ -1,0 +1,246 @@
+{
+  "case": {
+    "persona": "vp",
+    "question": "net sales by outlet last month"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "d162e42e81f24999dff97067511ea71e",
+    "status": "answered",
+    "level": "L2",
+    "route": "semantic",
+    "certified": true,
+    "confidence": {
+      "score": 0.85,
+      "band": "medium",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted yet"
+      ],
+      "calibrated": false
+    },
+    "answer": "Net sales by Outlet (previous month: 2026-09-01 to 2026-10-01): 5 outlet values; highest Koramangala ₹14,890.69, lowest Baner ₹4,552.57.",
+    "narrative": {
+      "short": "Net sales by Outlet (previous month: 2026-09-01 to 2026-10-01): 5 outlet values; highest Koramangala ₹14,890.69, lowest Baner ₹4,552.57.",
+      "full": "Summary: Net sales by Outlet (previous month: 2026-09-01 to 2026-10-01): 5 outlet values; highest Koramangala ₹14,890.69, lowest Baner ₹4,552.57.\n\n| outlet | net_sales |\n|---|---|\n| Koramangala | ₹14,890.69 |\n| Indiranagar | ₹11,574.68 |\n| Bandra | ₹10,387.00 |\n| Powai | ₹8,174.18 |\n| Baner | ₹4,552.57 |"
+    },
+    "kpis": [],
+    "data": {
+      "columns": [
+        "outlet",
+        "net_sales"
+      ],
+      "rows": [
+        [
+          "Koramangala",
+          "14890.69"
+        ],
+        [
+          "Indiranagar",
+          "11574.68"
+        ],
+        [
+          "Bandra",
+          "10387"
+        ],
+        [
+          "Powai",
+          "8174.18"
+        ],
+        [
+          "Baner",
+          "4552.57"
+        ]
+      ],
+      "row_count": 5,
+      "truncated": false
+    },
+    "visualizations": [
+      {
+        "shape": "S3",
+        "kind": "bar",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "title": "Net sales by outlet, previous month: 2026-09-01 to 2026-10-01",
+          "data": {
+            "values": [
+              {
+                "outlet": "Koramangala",
+                "outlet__key": 1,
+                "net_sales": 14890.69
+              },
+              {
+                "outlet": "Indiranagar",
+                "outlet__key": 2,
+                "net_sales": 11574.68
+              },
+              {
+                "outlet": "Bandra",
+                "outlet__key": 3,
+                "net_sales": 10387.0
+              },
+              {
+                "outlet": "Powai",
+                "outlet__key": 4,
+                "net_sales": 8174.18
+              },
+              {
+                "outlet": "Baner",
+                "outlet__key": 5,
+                "net_sales": 4552.57
+              }
+            ]
+          },
+          "usermeta": {
+            "shape": "S3",
+            "metric_ids": [
+              "net_sales"
+            ],
+            "period": "previous month: 2026-09-01 to 2026-10-01",
+            "filters": "",
+            "certified": true,
+            "freshness": "unknown",
+            "badge": null
+          },
+          "config": {
+            "range": {
+              "category": [
+                "#0072B2",
+                "#E69F00",
+                "#009E73",
+                "#CC79A7",
+                "#56B4E9",
+                "#D55E00",
+                "#F0E442",
+                "#000000"
+              ]
+            },
+            "view": {
+              "stroke": null
+            }
+          },
+          "mark": {
+            "type": "bar",
+            "tooltip": true
+          },
+          "encoding": {
+            "y": {
+              "field": "outlet",
+              "type": "nominal",
+              "sort": "-x",
+              "title": "Outlet"
+            },
+            "x": {
+              "field": "net_sales",
+              "type": "quantitative",
+              "scale": {
+                "zero": true
+              },
+              "axis": {
+                "title": "Net sales",
+                "labelExpr": "'₹' + (abs(datum.value) >= 1e7 ? format(datum.value / 1e7, '.2~f') + ' Cr' : abs(datum.value) >= 1e5 ? format(datum.value / 1e5, '.2~f') + ' L' : format(datum.value, ',.4~')) + ''"
+              }
+            },
+            "color": {
+              "value": "#0072B2"
+            }
+          }
+        },
+        "data_table_ref": "data",
+        "alt_text": "Bar chart of Net sales across 5 rows; highest Koramangala at ₹14,890.69, lowest Baner at ₹4,552.57."
+      }
+    ],
+    "drivers": [],
+    "forecast": null,
+    "citations": [],
+    "provenance": {
+      "request_id": "d162e42e81f24999dff97067511ea71e",
+      "query_ids": [
+        "42b3935ca1623463"
+      ],
+      "ir_hash": "be2705781f4508af68ec7f80166c900e63693137bf9ca15b6654b706401084e7",
+      "ir_version": "2.0",
+      "metric_versions": {
+        "net_sales": 1
+      },
+      "source_ids": [
+        "pos"
+      ],
+      "policy_version": 1,
+      "policy_fingerprint": "b79f4a951f621418659a1b19280db8b10acbb55585ef1ded8255465ccfb28271",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L2",
+      "routing": {
+        "route": "semantic",
+        "rule": "R10",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 1.0,
+          "s_table": 0.0,
+          "s_doc": 0.0,
+          "s_multi": 0.0,
+          "s_ambig": 0.0,
+          "s_scope": 1,
+          "injection": false,
+          "level": "L2"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "s_metric"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": "0c7d0efcae1bf52b9fe51dbdbad2f33cf1dd76b0cd4ba7610f096eb635fa2e60"
+    },
+    "assumptions": [
+      "time window: previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+      "net_sales applies its definition filters: bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+    ],
+    "limitations": [],
+    "follow_up_questions": [],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      },
+      {
+        "type": "drill",
+        "label": "by Item",
+        "dimension": "item"
+      },
+      {
+        "type": "drill",
+        "label": "by Category",
+        "dimension": "category"
+      },
+      {
+        "type": "drill",
+        "label": "by Order channel",
+        "dimension": "channel"
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 2,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

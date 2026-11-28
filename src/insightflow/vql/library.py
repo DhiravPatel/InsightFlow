@@ -300,6 +300,15 @@ class VerifiedQueryLibrary:
                 quarantined.append(entry_id)
         return quarantined
 
+    def active_entries(self, tenant_id: str) -> list[Entry]:
+        """Approved, non-quarantined entries of ``tenant_id`` plus shared ones (UI-01)."""
+        rows = self.store.query(
+            "SELECT entry_json FROM verified_queries WHERE tenant_id IN (?, ?) AND "
+            "status = 'active' ORDER BY entry_id",
+            (tenant_id, SHARED_TENANT),
+        )
+        return [Entry.model_validate(json.loads(r[0])) for r in rows]
+
     # -- matching -----------------------------------------------------------------------
 
     def _masked(

@@ -1,0 +1,227 @@
+{
+  "case": {
+    "persona": "manager",
+    "question": "net sales last month"
+  },
+  "response": {
+    "contract_version": "2.0",
+    "request_id": "898c5dd598c81625b32a2d5251d1eb76",
+    "status": "answered",
+    "level": "L1",
+    "route": "semantic",
+    "certified": true,
+    "confidence": {
+      "score": 0.85,
+      "band": "medium",
+      "reasons": [
+        "uncalibrated: no confidence calibration has been fitted yet"
+      ],
+      "calibrated": false
+    },
+    "answer": "Net sales: ₹26,465.37 (previous month: 2026-09-01 to 2026-10-01).",
+    "narrative": {
+      "short": "Net sales: ₹26,465.37 (previous month: 2026-09-01 to 2026-10-01).",
+      "full": "| net_sales |\n|---|\n| ₹26,465.37 |"
+    },
+    "kpis": [
+      {
+        "label": "Net sales",
+        "value": "26465.37",
+        "unit": "currency",
+        "currency": "INR",
+        "delta": null,
+        "delta_pct": null,
+        "period": "previous month: 2026-09-01 to 2026-10-01",
+        "metric_id": "net_sales"
+      }
+    ],
+    "data": {
+      "columns": [
+        "net_sales"
+      ],
+      "rows": [
+        [
+          "26465.37"
+        ]
+      ],
+      "row_count": 1,
+      "truncated": false
+    },
+    "visualizations": [
+      {
+        "shape": "S1",
+        "kind": "kpi",
+        "spec": {
+          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "title": "Net sales, previous month: 2026-09-01 to 2026-10-01",
+          "data": {
+            "values": [
+              {
+                "label": "Net sales",
+                "value": 26465.37
+              }
+            ]
+          },
+          "usermeta": {
+            "shape": "S1",
+            "metric_ids": [
+              "net_sales"
+            ],
+            "period": "previous month: 2026-09-01 to 2026-10-01",
+            "filters": "",
+            "certified": true,
+            "freshness": "unknown",
+            "badge": null
+          },
+          "config": {
+            "range": {
+              "category": [
+                "#0072B2",
+                "#E69F00",
+                "#009E73",
+                "#CC79A7",
+                "#56B4E9",
+                "#D55E00",
+                "#F0E442",
+                "#000000"
+              ]
+            },
+            "view": {
+              "stroke": null
+            }
+          },
+          "layer": [
+            {
+              "mark": {
+                "type": "text",
+                "fontSize": 32,
+                "fontWeight": "bold",
+                "dy": -10
+              },
+              "encoding": {
+                "text": {
+                  "field": "value",
+                  "type": "quantitative",
+                  "format": ",.2~f"
+                }
+              }
+            },
+            {
+              "mark": {
+                "type": "text",
+                "fontSize": 13,
+                "dy": 22
+              },
+              "encoding": {
+                "text": {
+                  "field": "label"
+                }
+              }
+            }
+          ]
+        },
+        "data_table_ref": "data",
+        "unit": "currency",
+        "currency": "INR",
+        "alt_text": "Headline number: Net sales ₹26,465.37."
+      }
+    ],
+    "drivers": [],
+    "forecast": null,
+    "citations": [],
+    "provenance": {
+      "request_id": "898c5dd598c81625b32a2d5251d1eb76",
+      "query_ids": [
+        "51c85d08bdb9159b"
+      ],
+      "ir_hash": "fa465b5f0c27735e599b3ede2b00faa94c8a0ff69415463deb454c3817587c68",
+      "ir_version": "2.0",
+      "metric_versions": {
+        "net_sales": 1
+      },
+      "source_ids": [
+        "pos"
+      ],
+      "policy_version": 1,
+      "policy_fingerprint": "f43b4576321c45aa8d75225885d2e1ede5a4b14bec061b1d31672e181a6cdb08",
+      "hierarchy_version": "aa63d93f0eb4f723",
+      "level": "L1",
+      "routing": {
+        "route": "semantic",
+        "rule": "R10",
+        "signals": {
+          "s_cache": false,
+          "s_vql": 0.0,
+          "s_metric": 1.0,
+          "s_table": 0.0,
+          "s_doc": 0.0,
+          "s_multi": 0.0,
+          "s_ambig": 0.0,
+          "s_scope": 1,
+          "injection": false,
+          "level": "L1"
+        },
+        "alternatives": [
+          {
+            "route": "cache",
+            "why_not": "no cached answer for this exact query and data version"
+          },
+          {
+            "route": "verified_query",
+            "why_not": "best verified-query score 0.00 < 0.92"
+          }
+        ],
+        "fallbacks": [],
+        "deciding_signal": "s_metric"
+      },
+      "model": {
+        "tier": 0,
+        "provider": "none",
+        "remote": false
+      },
+      "timings_ms": {},
+      "cache_key": "86c7f75b64da41fdf09a8264b98c9c985f069185f5c53e468001530e014f996a"
+    },
+    "assumptions": [
+      "time window: previous month: 2026-09-01 to 2026-10-01 (end exclusive, Asia/Kolkata)",
+      "results are limited to your organization scope",
+      "net_sales applies its definition filters: bills.status = 'settled'; bills.is_test = false; bills.is_duplicate = false"
+    ],
+    "limitations": [],
+    "follow_up_questions": [
+      "Net sales by Outlet",
+      "Net sales by Item"
+    ],
+    "sql": [],
+    "actions": [
+      {
+        "type": "feedback",
+        "label": "Was this helpful?",
+        "dimension": null
+      },
+      {
+        "type": "drill",
+        "label": "by Outlet",
+        "dimension": "outlet"
+      },
+      {
+        "type": "drill",
+        "label": "by Item",
+        "dimension": "item"
+      },
+      {
+        "type": "drill",
+        "label": "by Category",
+        "dimension": "category"
+      }
+    ],
+    "clarification": null,
+    "cost": {
+      "queries": 1,
+      "rows_scanned_estimate": null,
+      "model_tier_used": 0,
+      "tokens_local": 0,
+      "paid_calls": 0
+    }
+  }
+}

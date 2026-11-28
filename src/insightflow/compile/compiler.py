@@ -35,6 +35,7 @@ from insightflow.compile.dialects import (
     duration,
     float_type,
     period_logical_type,
+    render,
     shift_days,
 )
 from insightflow.compile.timeres import Window, resolve_range
@@ -787,6 +788,7 @@ class _MetricCompiler:
 
     def compile(self) -> CompiledQuery:
         q = self.q
+        k_path = False  # True when the result joins per-metric CTEs on the key set "k"
         requested = [self._metric(m) for m in q.metrics]
         dims = [self._dimension(d) for d in q.dimensions]
         dim_filters: list[tuple[Filter, Dimension]] = []
@@ -867,6 +869,7 @@ class _MetricCompiler:
                     keys = part if keys is None else exp.union(keys, part, distinct=True)
                 assert keys is not None
                 cte_list.append(("k", keys))
+                k_path = True
                 final = exp.select(*[exp.alias_(_col("k", c), _q(c)) for c in dim_out]).from_(
                     exp.Table(this=_q("k"))
                 )
@@ -897,13 +900,18 @@ class _MetricCompiler:
             if conds:
                 final = final.where(exp.and_(*conds))
 
-        # Ordering (ACC-M21): explicit keys, then period / dimension keys ascending.
+        # Ordering (ACC-M21): explicit keys, then period / dimension keys ascending. When the
+        # result joins per-metric CTEs on the key set ``k``, dimension keys are ordered by
+        # ``k.<column>``: a bare alias is ambiguous in MySQL because every CTE has that column.
+        def sort_key(name: str) -> exp.Expr:
+            return _col("k", name) if k_path and name in dim_out else _q(name)
+
         order: list[exp.Ordered] = []
         used: set[str] = set()
         for o in q.order:
             name = o.field.id
             used.add(name)
-            order.append(exp.Ordered(this=_q(name), desc=o.dir == "desc", nulls_first=False))
+            order.append(exp.Ordered(this=sort_key(name), desc=o.dir == "desc", nulls_first=False))
         for c in dim_out:
             is_key = c.endswith("__key")
             base_name = c.removesuffix("__key")
@@ -911,7 +919,7 @@ class _MetricCompiler:
                 continue
             if not is_key and f"{c}__key" in dim_out:
                 continue  # dimensions with a key tie-break on the key, not the display value
-            order.append(exp.Ordered(this=_q(c), desc=False, nulls_first=False))
+            order.append(exp.Ordered(this=sort_key(c), desc=False, nulls_first=False))
         if order:
             final = final.order_by(*order)
         if q.limit is not None:
@@ -919,7 +927,7 @@ class _MetricCompiler:
             if q.order:
                 self.assumptions.append("ties at the cut-off are broken by dimension key ascending")
 
-        sql = final.sql(dialect=self.opts.dialect)
+        sql = render(final, self.opts.dialect)
         output = self._output(requested, dims, has_period)
         certified = (not self.uses_unreviewed) and all(
             (mid, self._metric(mid).metric.version) in self.opts.approved
@@ -1100,7 +1108,7 @@ def compile_dimension_values(
     )
     return gateway.approve(
         dialect=opts.dialect,
-        sql=sel.sql(dialect=opts.dialect),
+        sql=render(sel, opts.dialect),
         params={},
         allowed_tables=[ent.table.lower()],
         output=output,
@@ -1148,7 +1156,7 @@ def compile_coverage(
     sel = mc._atomic_select(counted, [], window, [], "n")
     return gateway.approve(
         dialect=opts.dialect,
-        sql=sel.sql(dialect=opts.dialect),
+        sql=render(sel, opts.dialect),
         params=mc.params.values,
         allowed_tables=mc.tables,
         output=(OutputColumn("n", "metric", "integer"),),

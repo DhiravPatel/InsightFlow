@@ -17,7 +17,7 @@ import getpass
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from insightflow import __version__
 from insightflow.config import attestation, licences
@@ -222,6 +222,35 @@ def _cmd_backup(args: argparse.Namespace) -> int:
     with _client(args) as client:
         dest = client.backup(args.dest)
     print(f"backup written to {dest}")
+    return EXIT_OK
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from insightflow.catalog.store import MetadataStore, restore
+
+    loaded = load_config(args.config)
+    target = loaded.resolve_path(loaded.config.metadata.path)
+    aside = restore(args.source_file, target)
+    MetadataStore(target).open().close()  # migrates an older backup; proves it opens
+    if aside is not None:
+        print(f"previous store moved to {aside}")
+    print(f"metadata store restored from {args.source_file}")
+    return EXIT_OK
+
+
+def _cmd_bugreport(args: argparse.Namespace) -> int:
+    from insightflow.cli import bugreport
+
+    loaded = load_config(args.config)
+    from datetime import UTC, datetime
+
+    out = Path(args.out or f"insightflow-bugreport-{datetime.now(UTC):%Y%m%dT%H%M%SZ}.zip")
+    try:
+        path = bugreport.build(loaded, out)
+    except FileExistsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    print(f"bug report written to {path} (redacted; review it before sharing)")
     return EXIT_OK
 
 
@@ -472,6 +501,391 @@ def _cmd_audit_verify(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_FAIL
 
 
+def _cmd_sidecar(args: argparse.Namespace) -> int:
+    """Topology T2 (VIII.4): serve the response contract over loopback or a Unix socket."""
+    from insightflow.errors import InsightFlowError
+    from insightflow.integrations.sidecar import check_bind, secrets_from_env, serve
+
+    try:
+        check_bind(None if args.uds else args.host, args.uds)
+        secrets = secrets_from_env()
+    except InsightFlowError as exc:
+        print(f"error: {exc.detail}", file=sys.stderr)
+        return EXIT_FAIL
+    try:
+        import starlette  # noqa: F401
+        import uvicorn  # noqa: F401
+    except ImportError:
+        print("error: sidecar mode needs the [server] extra", file=sys.stderr)
+        return EXIT_FAIL
+    with _client(args) as client:
+        where = args.uds or f"http://{args.host}:{args.port}"
+        print(f"insightflow sidecar listening on {where} (contract 2.0)", file=sys.stderr)
+        serve(
+            client,
+            host=args.host,
+            port=args.port,
+            uds=args.uds,
+            secrets=secrets,
+            source_id=args.source,
+        )
+    return EXIT_OK
+
+
+def _cmd_openapi(args: argparse.Namespace) -> int:
+    """IF-SYS-114-V05: OpenAPI 3.1 document of sidecar mode."""
+    from insightflow.integrations.openapi import dumps
+
+    text = dumps(args.server)
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"wrote {args.out}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return EXIT_OK
+
+
+def _cmd_mcp_serve(args: argparse.Namespace) -> int:
+    """SEC2-13: MCP over stdio only, identity from ``mcp.identity`` in the config."""
+    from insightflow.errors import InsightFlowError
+    from insightflow.integrations.mcp import McpServer, identity_from_config
+
+    with _client(args) as client:
+        try:
+            identity = identity_from_config(client)
+        except InsightFlowError as exc:
+            print(f"error: {exc.detail}", file=sys.stderr)
+            return EXIT_FAIL
+        print(
+            f"insightflow mcp: stdio, acting as {identity.tenant_id}/{identity.user_id}",
+            file=sys.stderr,
+        )
+        McpServer(client, identity).serve()
+    return EXIT_OK
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    """IF-SYS-114-V01: zero-cost config, starter model and deny-by-default policy."""
+    from insightflow.cli.scaffold import ScaffoldError, init_project
+
+    directory = Path(args.dir)
+    try:
+        done = init_project(
+            directory,
+            dsn=args.dsn,
+            kind=args.kind,
+            source_id=args.source_id,
+            mode=args.mode,
+            force=args.force,
+        )
+    except ScaffoldError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    load_config(directory / "insightflow.yaml")  # the generated config must validate
+    for p in done.written:
+        print(f"wrote {p}")
+    print(
+        "next: insightflow connect --config insightflow.yaml --source "
+        f"{args.source_id} --read-only-check"
+    )
+    return EXIT_OK
+
+
+def _cmd_suggest(args: argparse.Namespace) -> int:
+    """XIII.2 step 5: draft a semantic model from a domain pack over the discovered catalog."""
+    import yaml as _yaml
+
+    from insightflow.packs import load_pack
+    from insightflow.packs.suggest import suggest
+
+    pack = load_pack(args.pack)
+    mapping = _yaml.safe_load(Path(args.map).read_text(encoding="utf-8")) if args.map else None
+    with _client(args) as client:
+        catalog = client.catalog(_cli_ctx(args), args.source)
+    if catalog is None:
+        print(
+            f"error: no catalog for source {args.source!r}; run `insightflow discover` first",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    fixture = (
+        (args.golden_from_fixture, args.size) if args.golden_from_fixture is not None else None
+    )
+    report = suggest(pack, catalog, mapping, golden_from_fixture=fixture)
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"error: {out} exists (use --force)", file=sys.stderr)
+        return EXIT_FAIL
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(report.model_text, encoding="utf-8")
+    print(report.render())
+    print(f"wrote {out}")
+    return EXIT_OK if report.ok else EXIT_FAIL
+
+
+def _load_digests(client: InsightFlow) -> list[Any]:
+    from insightflow.jobs import digests
+
+    paths = [client.config.resolve_path(p) for p in client.config.config.digests.paths]
+    return digests.load(paths)
+
+
+def _cmd_digest_lint(args: argparse.Namespace) -> int:
+    """IF-SYS-117-V01: validate digest definitions against the model and profile."""
+    from insightflow.errors import InsightFlowError
+    from insightflow.jobs import digests
+
+    with _client(args) as client:
+        try:
+            defs = _load_digests(client)
+        except InsightFlowError as exc:
+            print(f"error: {exc.detail}", file=sys.stderr)
+            return EXIT_FAIL
+        issues = digests.lint(client, defs, _cli_ctx(args))
+    for i in issues:
+        print(f"  {i}")
+    print(f"{len(defs)} digests, {len(issues)} issues")
+    return EXIT_FAIL if issues else EXIT_OK
+
+
+def _cmd_run_job(args: argparse.Namespace) -> int:
+    """T4: run a digest now (``digest:<id>``) or every digest that is due (``--due``)."""
+    from datetime import UTC, datetime
+
+    from insightflow.errors import InsightFlowError
+    from insightflow.jobs import digests
+
+    now = datetime.fromisoformat(args.now) if args.now else datetime.now(UTC)
+    if now.tzinfo is None:
+        print("error: --now must include a UTC offset", file=sys.stderr)
+        return EXIT_FAIL
+    with _client(args) as client:
+        try:
+            defs = _load_digests(client)
+        except InsightFlowError as exc:
+            print(f"error: {exc.detail}", file=sys.stderr)
+            return EXIT_FAIL
+        issues = digests.lint(client, defs, _cli_ctx(args))
+        if issues:
+            for i in issues:
+                print(f"  {i}", file=sys.stderr)
+            print("error: digest definitions do not lint; nothing was sent", file=sys.stderr)
+            return EXIT_FAIL
+        if args.due:
+            chosen = [d for d in defs if digests.due_now(d, now)]
+        else:
+            if not args.job or not args.job.startswith("digest:"):
+                print("error: give digest:<id> or --due", file=sys.stderr)
+                return EXIT_FAIL
+            chosen = [d for d in defs if d.id == args.job.split(":", 1)[1]]
+            if not chosen:
+                print(f"error: no digest {args.job!r}", file=sys.stderr)
+                return EXIT_FAIL
+        cfg = client.config.config.digests
+        ok = True
+        for d in chosen:
+            res = digests.run(
+                client,
+                d,
+                now=now,
+                base_dir=client.config.base_dir,
+                max_attempts=cfg.max_attempts,
+                backoff_s=cfg.retry_backoff_s,
+                force=args.force,
+            )
+            ok = ok and res.ok
+            for r in res.results:
+                extra = f" after {r.attempts} attempt(s)" if r.attempts else ""
+                err = f": {r.error}" if r.error else ""
+                print(f"{d.id} {res.period.key} {r.recipient}: {r.status}{extra}{err}")
+        if not chosen:
+            print("no digest is due")
+    return EXIT_OK if ok else EXIT_FAIL
+
+
+def _now_arg(args: argparse.Namespace) -> Any:
+    from datetime import datetime
+
+    if not getattr(args, "now", None):
+        return None
+    now = datetime.fromisoformat(args.now)
+    if now.tzinfo is None:
+        raise SystemExit("error: --now must include a UTC offset")
+    return now
+
+
+def _cmd_feedback_triage(args: argparse.Namespace) -> int:
+    """IF-SYS-118-V02: negative feedback clustered for owner review."""
+    import json
+
+    with _client(args) as client:
+        clusters = client.feedback_triage(_cli_ctx(args))
+    if args.json:
+        print(json.dumps(clusters, indent=1, default=str))
+        return EXIT_OK
+    for c in clusters:
+        print(
+            f"{c['count']:4d} x  {c['reason']:<14} "
+            f"{','.join(c['metric_ids']) or '-':<24} {c['ir_shape']}"
+        )
+        for e in c["examples"][:3]:
+            extra = f"  -> {e['corrected']}" if e["corrected"] else ""
+            print(f"        {e['question']!r}{extra}")
+    print(f"{len(clusters)} clusters")
+    return EXIT_OK
+
+
+def _cmd_fix(args: argparse.Namespace) -> int:
+    """IF-SYS-118-V03/V04: propose, list, approve (regression-guarded) or reject fixes."""
+    import json
+
+    import yaml as _yaml
+
+    from insightflow.improve import fixes
+
+    with _client(args) as client:
+        ctx = _cli_ctx(args)
+        if args.fix_command == "propose":
+            doc = _yaml.safe_load(Path(args.file).read_text(encoding="utf-8"))
+            fix = fixes.propose(
+                client, ctx, doc["kind"], doc["payload"], doc["case"],
+                cluster_key=doc.get("cluster_key"), request_ids=tuple(doc.get("request_ids", ())),
+            )  # fmt: skip
+            print(f"proposed {fix['fix_id']} ({fix['kind']}); judged by {fix['case_id']}")
+            return EXIT_OK
+        if args.fix_command == "list":
+            for f in client.store().fixes(ctx.tenant_id, args.status):
+                print(f"{f['fix_id']}  {f['status']:<9} {f['kind']:<19} by {f['proposed_by']}")
+            return EXIT_OK
+        if args.fix_command == "approve":
+            done = fixes.approve(client, ctx, args.fix_id, now=_now_arg(args))
+            rep = done["replay"]
+            print(f"{done['fix_id']}: {done['status']}")
+            print(
+                f"  corpus before {rep['before']['passed']}/{rep['before']['cases']}, "
+                f"after {rep['after']['passed']}/{rep['after']['cases']}"
+            )
+            print(
+                f"  regressions: {rep['regressions'] or 'none'}; fix case: "
+                + ("pass" if rep["fix_case"]["passed"] else "FAIL " + rep["fix_case"]["detail"])
+            )
+            if args.json:
+                print(json.dumps(rep, indent=1, default=str))
+            return EXIT_OK if done["status"] == "active" else EXIT_FAIL
+        done = fixes.reject(client, ctx, args.fix_id)
+        print(f"{done['fix_id']}: {done['status']}")
+    return EXIT_OK
+
+
+def _cmd_corpus(args: argparse.Namespace) -> int:
+    """ACC-M19: the adopter corpus and its drift replay."""
+    import json
+
+    import yaml as _yaml
+
+    from insightflow.improve import corpus, drift
+
+    with _client(args) as client:
+        ctx = _cli_ctx(args)
+        if args.corpus_command == "add":
+            doc = _yaml.safe_load(Path(args.file).read_text(encoding="utf-8")) or {}
+            for r in corpus.add(client, ctx, doc.get("cases", []), now=_now_arg(args)):
+                print(
+                    f"{r['case_id']}: {r['status']}" + (f" ({r['detail']})" if r["detail"] else "")
+                )
+            return EXIT_OK
+        if args.corpus_command == "list":
+            for c in client.store().cases(ctx.tenant_id, args.status):
+                print(f"{c['case_id']}  {c['status']:<11} {c['source']:<22} {c['question']!r}")
+            return EXIT_OK
+        if args.corpus_command == "revalidate":
+            for r in corpus.revalidate(client, ctx, now=_now_arg(args)):
+                print(
+                    f"{r['case_id']}: "
+                    + ("active" if r["passed"] else "still failing: " + r["detail"])
+                )
+            return EXIT_OK
+        report = drift.run(client, ctx, now=_now_arg(args), refit=args.refit)
+    acc = report["accuracy"]
+    print(
+        f"{report['passed']}/{report['cases']} cases pass"
+        + (f" ({acc:.1%})" if acc is not None else "")
+    )
+    print(f"ECE: {report['ece'] if report['ece'] is not None else 'not judged (too few cases)'}")
+    for a in report["alerts"]:
+        print(f"ALERT {a['kind']}: {json.dumps({k: v for k, v in a.items() if k != 'kind'})}")
+    return 2 if report["alerts"] else EXIT_OK
+
+
+def _cmd_studio(args: argparse.Namespace) -> int:
+    """T3: local review UI on loopback (metrics, feedback triage, fixes, drift, ask)."""
+    import secrets
+
+    from insightflow.errors import InsightFlowError
+    from insightflow.integrations.sidecar import check_bind
+
+    try:
+        check_bind(args.host, None)
+        import uvicorn
+
+        from insightflow.integrations.studio import create_studio
+    except (InsightFlowError, ImportError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    token = secrets.token_urlsafe(32)
+    bundle = Path(args.ui_bundle) if args.ui_bundle else None
+    if bundle is None:
+        guess = Path(__file__).resolve().parents[3] / "packages" / "ui" / "dist" / "insight-ask.js"
+        bundle = guess if guess.is_file() else None
+    with _client(args) as client:
+        operator = _cli_ctx(args)
+        app = create_studio(client, operator, token=token, ui_bundle=bundle)
+        url = f"http://{args.host}:{args.port}/login?token={token}"
+        print(
+            f"InsightFlow Studio for {operator.user_id} (loopback only). Open:\n  {url}",
+            file=sys.stderr,
+        )
+        uvicorn.Server(
+            uvicorn.Config(
+                app, host=args.host, port=args.port, log_level="warning", server_header=False
+            )
+        ).run()
+    return EXIT_OK
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    """T5 (IF-SYS-116): signing keys and signed, pre-filtered extracts for one principal."""
+    from datetime import timedelta
+
+    from insightflow.browser import extract
+
+    if args.extract_command == "keygen":
+        priv, pub = extract.generate_keypair(Path(args.out))
+        print(f"private key (keep on the server, mode 0600): {priv}")
+        print(f"public key (ship with the browser app): {pub}")
+        return EXIT_OK
+    with _client(args) as client:
+        res = extract.build(
+            client,
+            _cli_ctx(args),
+            source_id=args.source,
+            out_dir=Path(args.out),
+            private_key_pem=Path(args.key).read_bytes(),
+            questions=args.question or None,
+            ttl=timedelta(hours=args.ttl_hours),
+            max_bytes=args.max_mb * 1024 * 1024,
+            now=_now_arg(args),
+        )
+    m = res.manifest
+    print(
+        f"extract for {m['user_id']}: {len(m['queries'])} questions, {len(m['files'])} files, "
+        f"{res.total_bytes} bytes, expires {m['expires_at']}"
+    )
+    for s_ in res.skipped:
+        print(f"  skipped {s_['question']!r}: {s_['reason']}")
+    return EXIT_OK
+
+
 def _register_operator_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     def common(p: argparse.ArgumentParser, *, source: bool = False, semantic: bool = False) -> None:
         p.add_argument("--config", required=True, help="path to insightflow.yaml")
@@ -483,6 +897,137 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
             p.add_argument("--source", required=True, help="connector id from config")
         if semantic:
             p.add_argument("--semantic", help="semantic model YAML (default: semantic.paths[0])")
+
+    p = sub.add_parser("sidecar", help="serve the ask API on loopback for non-Python backends (T2)")
+    p.add_argument("--config", required=True, help="path to insightflow.yaml")
+    p.add_argument("--host", default="127.0.0.1", help="loopback address (default 127.0.0.1)")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--uds", help="listen on this Unix socket instead of TCP")
+    p.add_argument("--source", help="default connector id (default: first configured)")
+    p.set_defaults(func=_cmd_sidecar)
+
+    mcp = sub.add_parser("mcp", help="Model Context Protocol server for local assistants")
+    mcps = mcp.add_subparsers(dest="mcp_command", required=True)
+    p = mcps.add_parser("serve", help="serve ask/list_metrics/get_definition over stdio")
+    p.add_argument("--config", required=True, help="path to insightflow.yaml")
+    p.set_defaults(func=_cmd_mcp_serve)
+
+    p = sub.add_parser("run-job", help="run a scheduled job: digest:<id>, or --due (T4)")
+    common(p)
+    p.add_argument("job", nargs="?", help="digest:<id>")
+    p.add_argument("--due", action="store_true", help="run every digest due in the last 24 h")
+    p.add_argument("--now", help="ISO time with offset (default: now); for replays and tests")
+    p.add_argument("--force", action="store_true", help="re-send already delivered periods")
+    p.set_defaults(func=_cmd_run_job)
+
+    dg = sub.add_parser("digest", help="scheduled digests (IF-SYS-117)")
+    dgs = dg.add_subparsers(dest="digest_command", required=True)
+    p = dgs.add_parser("lint", help="validate digest definitions")
+    common(p)
+    p.set_defaults(func=_cmd_digest_lint)
+
+    fb = sub.add_parser("feedback", help="answer feedback (IF-SYS-118)")
+    fbs = fb.add_subparsers(dest="feedback_command", required=True)
+    p = fbs.add_parser("triage", help="cluster negative feedback for review (governance)")
+    common(p)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_feedback_triage)
+
+    fx = sub.add_parser("fix", help="fixes from feedback: propose, approve, reject (governance)")
+    fxs = fx.add_subparsers(dest="fix_command", required=True)
+    p = fxs.add_parser("propose", help="propose a fix from a YAML file {kind, payload, case}")
+    common(p)
+    p.add_argument("--file", required=True)
+    p.set_defaults(func=_cmd_fix)
+    p = fxs.add_parser("list", help="list fixes")
+    common(p)
+    p.add_argument("--status", choices=["proposed", "active", "blocked", "rejected"])
+    p.set_defaults(func=_cmd_fix)
+    for name, help_ in (
+        ("approve", "replay the corpus, then activate if nothing regresses"),
+        ("reject", "reject a fix"),
+    ):
+        p = fxs.add_parser(name, help=help_)
+        common(p)
+        p.add_argument("fix_id")
+        p.add_argument("--now", help="ISO time with offset for the replay (default: now)")
+        p.add_argument("--json", action="store_true")
+        p.set_defaults(func=_cmd_fix)
+
+    cp = sub.add_parser("corpus", help="adopter golden corpus and drift replay (ACC-M19)")
+    cps = cp.add_subparsers(dest="corpus_command", required=True)
+    p = cps.add_parser(
+        "add", help="add cases from YAML {cases: [...]}; only passing ones go active"
+    )
+    common(p)
+    p.add_argument("--file", required=True)
+    p.add_argument("--now")
+    p.set_defaults(func=_cmd_corpus)
+    p = cps.add_parser("list", help="list corpus cases")
+    common(p)
+    p.add_argument("--status", choices=["candidate", "active", "quarantined"])
+    p.set_defaults(func=_cmd_corpus)
+    p = cps.add_parser("revalidate", help="re-check quarantined and candidate cases")
+    common(p)
+    p.add_argument("--now")
+    p.set_defaults(func=_cmd_corpus)
+    p = cps.add_parser("replay", help="drift replay; exit 2 on any alert (schedule weekly)")
+    common(p)
+    p.add_argument("--now")
+    p.add_argument("--refit", action="store_true", help="re-fit calibration on calibration drift")
+    p.set_defaults(func=_cmd_corpus)
+
+    p = sub.add_parser("studio", help="local review UI on loopback (T3)")
+    common(p)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8766)
+    p.add_argument("--ui-bundle", help="path to insight-ask.js for the Ask page")
+    p.set_defaults(func=_cmd_studio)
+
+    ex = sub.add_parser("extract", help="browser-only profile extracts (T5)")
+    exs = ex.add_subparsers(dest="extract_command", required=True)
+    p = exs.add_parser("keygen", help="create an Ed25519 signing key pair")
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=_cmd_extract)
+    p = exs.add_parser("build", help="build a signed extract for the --user/--role principal")
+    common(p, source=True)
+    p.add_argument("--key", required=True, help="Ed25519 private key PEM")
+    p.add_argument("--out", required=True)
+    p.add_argument("--question", action="append", help="question to include (repeatable)")
+    p.add_argument("--ttl-hours", type=float, default=8.0)
+    p.add_argument("--max-mb", type=int, default=200)
+    p.add_argument("--now")
+    p.set_defaults(func=_cmd_extract)
+
+    p = sub.add_parser("openapi", help="print the OpenAPI 3.1 document of sidecar mode")
+    p.add_argument("--out", help="write to this file instead of stdout")
+    p.add_argument("--server", default="http://127.0.0.1:8765", help="server URL to list")
+    p.set_defaults(func=_cmd_openapi)
+
+    p = sub.add_parser("init", help="create insightflow.yaml, a starter model and a policy")
+    p.add_argument("--dir", default=".", help="project directory (default: current)")
+    p.add_argument("--dsn", default="env:IF_DB_DSN", help="path, DSN or env:VAR (default)")
+    p.add_argument("--kind", default="sqlite", choices=["sqlite", "duckdb", "postgres", "mysql"])
+    p.add_argument("--source-id", default="main")
+    p.add_argument("--mode", default="embedded", choices=["embedded", "sidecar"])
+    p.add_argument("--force", action="store_true", help="overwrite existing files")
+    p.set_defaults(func=_cmd_init)
+
+    p = sub.add_parser("suggest", help="draft a semantic model from a domain pack (Part XVI)")
+    common(p, source=True)
+    p.add_argument("--pack", required=True, help="pack id, e.g. rst, rtl, saas")
+    p.add_argument("--map", help="YAML {tables: {pack: yours}, columns: {pack.col: your.col}}")
+    p.add_argument("--out", default="semantic/model.yaml")
+    p.add_argument("--force", action="store_true", help="overwrite --out")
+    p.add_argument(
+        "--golden-from-fixture",
+        type=int,
+        metavar="SEED",
+        help="attach the pack's reference golden tests for its fixture with this seed "
+        "(pilots on pack fixture data only; they fail on any other data)",
+    )
+    p.add_argument("--size", default="tiny", choices=["tiny", "small", "medium"])
+    p.set_defaults(func=_cmd_suggest)
 
     p = sub.add_parser("connect", help="read-only / privilege check for a source")
     common(p, source=True)
@@ -508,6 +1053,18 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     common(p)
     p.add_argument("--dest", required=True)
     p.set_defaults(func=_cmd_backup)
+
+    p = sub.add_parser("bugreport", help="write a redacted diagnostics bundle (nothing is sent)")
+    p.add_argument("--config", required=True, help="path to insightflow.yaml")
+    p.add_argument("--out", help="zip file to write (default: ./insightflow-bugreport-<time>.zip)")
+    p.set_defaults(func=_cmd_bugreport)
+
+    p = sub.add_parser(
+        "restore", help="replace the metadata store with a backup (stop hosts first)"
+    )
+    p.add_argument("--config", required=True, help="path to insightflow.yaml")
+    p.add_argument("--from", dest="source_file", required=True, help="backup file")
+    p.set_defaults(func=_cmd_restore)
 
     p = sub.add_parser("compile", help="compile an IR JSON document to SQL (no execution)")
     common(p, source=True, semantic=True)

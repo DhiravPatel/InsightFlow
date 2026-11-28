@@ -3,7 +3,9 @@ UV      ?= uv
 RUN     := $(UV) run --frozen
 PY      := .venv/bin/python
 
-.PHONY: install lint types test test-offline eval eval-baseline licences doctor check
+.PHONY: install lint types test test-offline eval eval-baseline licences doctor check \
+	ts-install ts-build ts-test ts-test-offline ts-licences contract contract-check php-test adoption \
+	release-dry-run fault compat smoke
 
 ## install: sync every extra except llama-cpp-python (sdist that needs a C++ toolchain; ADR-009)
 install:
@@ -44,4 +46,63 @@ licences:
 doctor:
 	$(RUN) insightflow doctor --zero-cost
 
-check: lint test test-offline eval licences doctor
+## ts-install: TypeScript workspace from pnpm-lock.yaml (Playwright uses its cached Chromium)
+ts-install:
+	pnpm install --frozen-lockfile
+
+## ts-build: @insightflow/sdk (tsc) and @insightflow/ui (esbuild bundles + types)
+ts-build:
+	pnpm --filter @insightflow/sdk build
+	cd packages/ui && node build.mjs
+	cd packages/browser && node build.mjs
+
+## ts-test: SDK unit/contract tests, UI bundle check, Playwright + axe suite
+ts-test: ts-build
+	cd packages/sdk-ts && node --test --test-reporter=dot "dist/test/**/*.test.js"
+	cd packages/ui && node scripts/check-bundle.mjs && npx playwright test --reporter=line
+	cd packages/ui && npx playwright test -c playwright.studio.config.ts --reporter=line
+	cd packages/browser && node scripts/check-bundle.mjs && npx playwright test --reporter=line
+
+## ts-test-offline: the same suites with outbound network blocked at the OS level
+ts-test-offline: ts-build
+	cd packages/sdk-ts && ../../scripts/run-offline.sh node --test --test-reporter=dot "dist/test/**/*.test.js"
+	cd packages/ui && ../../scripts/run-offline.sh npx playwright test --reporter=line
+	cd packages/ui && ../../scripts/run-offline.sh npx playwright test -c playwright.studio.config.ts --reporter=line
+	cd packages/browser && ../../scripts/run-offline.sh npx playwright test --reporter=line
+
+## ts-licences: ZC-01 gate over every installed npm package (same SPDX policy as Python)
+ts-licences:
+	$(PY) scripts/check_node_licences.py
+
+## php-test: PHP client unit tests (no Composer needed)
+php-test:
+	php packages/php/tests/run.php
+
+## adoption: run the XIII.2 adoption path on the three example hosts, write docs/eval/adoption-path.md
+adoption: ts-build
+	$(PY) scripts/adoption_path.py
+
+## contract: regenerate the TS contract (schema, types, fixtures) from the pydantic models
+contract:
+	$(PY) scripts/export_contract.py
+
+contract-check:
+	$(PY) scripts/export_contract.py --check
+
+## fault: M20 fault-injection suite (SIGKILL, migration kill, corruption, outages, deadlines)
+fault:
+	$(RUN) pytest -q tests/fault
+
+## compat: measure the connector compatibility matrix, write docs/compatibility.md
+compat:
+	$(PY) scripts/compat_matrix.py
+
+## smoke: T1-T4 topology smoke tests against the profile S budget, write docs/eval/smoke-profile-s.md
+smoke:
+	scripts/run-offline.sh $(PY) scripts/smoke_topologies.py
+
+## release-dry-run: reproducible wheel+sdist, SBOM, licence reports, attestation, SHA256SUMS
+release-dry-run:
+	scripts/run-offline.sh $(PY) scripts/release_dry_run.py --out dist/release
+
+check: lint test test-offline eval licences doctor contract-check ts-licences ts-test-offline

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -168,11 +168,18 @@ def run_golden_tests(
 
 
 def record_outcomes(
-    store: MetadataStore, tenant_id: str, model: ResolvedModel, outcomes: Sequence[GoldenOutcome]
+    store: MetadataStore,
+    tenant_id: str,
+    model: ResolvedModel,
+    outcomes: Sequence[GoldenOutcome],
+    definitions: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> None:
+    """``definitions`` (metric id -> versioned definition) overrides the resolved model's own,
+    so vocabulary-only fixes (synonyms) are not mistaken for definition changes (ADR-051)."""
     for metric in model.model.metrics:
+        definition = (definitions or {}).get(metric.id) or metric.model_dump(mode="json")
         store.record_metric_version(
-            tenant_id, metric.id, metric.version, metric.model_dump(mode="json"), metric.owner
+            tenant_id, metric.id, metric.version, dict(definition), metric.owner
         )
     for o in outcomes:
         store.record_golden_result(
