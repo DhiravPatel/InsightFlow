@@ -1,6 +1,108 @@
 # Progress
 
-## Current state: Phase 12 (M22, plugin system and extension points) complete, awaiting review. Nothing committed: the user commits.
+## Current state: Phase 13 (M23, dashboards, peer benchmarks and warm-up) complete, awaiting review. Nothing committed: the user commits.
+
+Date: 2026-11-28. Same host. The response schema and IR schema are **unchanged**. No new
+dependencies. New:
+- **Migration 0008:** `dashboards`, `dashboard_tiles`.
+- **Config:** `personas.kpi_sets`, `cache.warmup`; digests may name a `dashboard`.
+- **Routes** (browser endpoint and sidecar, with OpenAPI): 8 additive operations.
+- **CLI:** `dashboard list|show|persona`, `peers`, `run-job warm-cache`.
+
+### What Phase 13 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Pinned tiles (DB-01, IF-SYS-044) | `api/dashboards.py`, `catalog/store.py`, migration 0008 | Tiles store IR only. Every view re-runs as the viewer; shared by role; owner-only edits; foreign dashboards look missing. |
+| Persona dashboards (DB-02) | `dashboards.persona_documents` | KPI set + X.2 time defaults + breakdown by org-bound dimension for managers and up. |
+| Dashboard digests (DB-03) | `jobs/digests.py` | Per-recipient static HTML of the tiles they may see. |
+| Peer benchmarks (OH-05) | `api/peers.py` | Own members in rank buckets; peers only as median and quartiles; ≥ 5 peers. |
+| Warm-up (IF-SYS-112-V04) | `client.warm_cache`, `run-job warm-cache` | Persona tiles into the answer cache in idle windows under the CPU cap. |
+| Row audit | `docs/traceability.csv` | IF-SYS-108-V03 done (PT-03 tests exist); P-03 and P-04 partial with the gap stated. |
+
+### Measured results (this machine, 2026-11-28)
+
+| Check | Result |
+|---|---|
+| Python suite `make test-offline` | **1333 passed**, 0 failed, 26 min (sandbox-exec). See note 1 below. |
+| Dashboards, peers and warm-up (`tests/integration/test_dashboards.py`) | **12 passed.** See "Dashboards, peers and warm-up" below. |
+| OpenAPI | 3.1 valid with 15 paths. Spec-driven calls of every new operation pass schema validation (403 `IF-AUTH-PEER` where peers are unpublished; strict body refused). |
+| Gates | See "Gates" below. |
+
+1. That run started before `run-job warm-cache` and its test were added. The four affected
+   files (dashboards, digests, client/CLI, OpenAPI) were then re-run offline: **38 passed**.
+
+**Gates:**
+- **Lint and types:** `make lint` (ruff, format, `mypy --strict` on 175 files) clean.
+- **Contract:** `make contract-check` OK; only `openapi.json` changed, additively.
+- **Licences:** `make licences` 92 allowed; `make ts-licences` 136, 0 not allowed.
+- **Zero cost:** `make doctor` PASS.
+- **TypeScript, offline:** SDK 162, UI 31, Studio 4, browser 6.
+- **Eval:** unchanged; EV-05 no regressions (ACC-T01 93.4%, T09 95.1%, T12 0).
+
+**Dashboards, peers and warm-up:**
+- **Pinned tiles:**
+  - The same shared tile shows the manager 2 outlets and the VP 5.
+  - The stored tile holds no outlet names or result values.
+  - Staff cannot open the dashboard, and an ungranted viewer gets a denied tile with no
+    data.
+  - Owner-only edits; another principal's answer and document answers cannot be pinned;
+    invalid titles are refused.
+- **Persona dashboard:** the manager gets one tile per KPI, "this week vs last week", plus a
+  breakdown by outlet scoped to the manager. The rebuild is idempotent.
+- **Peer benchmark:**
+  - 5 peers. The manager's two outlets are shown in buckets; the other 3 names appear
+    nowhere in the result.
+  - Values equal what the manager can already see.
+  - The audit records no values.
+  - An unpublished metric, an ungranted principal, a bad period and `min_group_size: 6`
+    are each refused.
+- **Warm-up:** the CPU share stays within the cap (≤ 30% + 1 point); bytes are added to the
+  cache; every persona tile is then served from the cache; audited. With the cache off it
+  reports disabled.
+- **Digest:** the dashboard digest delivers the manager's page (their outlets only) and the
+  VP's (all 5), skips staff, and contains no script. An unknown dashboard fails lint; a
+  digest with neither KPIs nor a dashboard is refused.
+- **Browser routes:** create, pin, view, list, peers, remove tile and delete work; a
+  cross-origin POST is refused (403 `IF-AUTH-ORIGIN`).
+- **CLI:** `dashboard persona|show|list`, `peers`, `run-job warm-cache`.
+
+### Defects found while building this phase (all fixed, with tests)
+
+None found by the tests. One test-side issue: the first warm-up test had vacuous `or True`
+assertions. It was rewritten before it was run.
+
+### Honesty notes
+
+- **Natural-language triggers are not built.** Returning a dashboard for "make me a
+  dashboard for my area", or a peer ranking for "how does my store rank?", would need a new
+  route value or action type in the response contract. These are APIs and HTTP routes
+  instead; changing the contract needs your approval (ADR-056 items 2 and 4).
+- **What a small group reveals.** With exactly 5 peers, the quartiles are values of
+  individual, unnamed peers (ADR-056 item 4).
+- **Digests are HTML only.** No PNG or PDF, because no local renderer is installed.
+- **Rows still not verified:** U-02, U-03, U-05, ZC-03 and ZC-06 have no dedicated
+  verification yet and stay `pending`.
+
+### Known failures
+
+None.
+
+### Decisions awaiting sign-off
+
+- **ADR-056 item 2:** persona dashboards as an API.
+- **ADR-056 item 4:** peer benchmark disclosure.
+- **ADR-056 item 6:** HTTP surface.
+
+### Next step
+
+Options:
+- approve contract additions (a `dashboard` route or `pin` action), so natural-language
+  dashboard and peer questions answer directly;
+- verification suites for the U-0x and ZC-03/06 architecture claims;
+- the remaining deferred connectors and the vector index (ADR-031).
+
+## Phase 12 (complete): M22, plugin system and extension points
 
 Date: 2026-11-28. Same host. This phase follows the next step proposed after M21:
 - IF-SYS-008 and EX-01..EX-04;

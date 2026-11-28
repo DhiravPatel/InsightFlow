@@ -37,6 +37,14 @@ def test_document_is_valid_openapi_3_1() -> None:
         "howCalculated",
         "feedback",
         "exportAnswer",
+        "listDashboards",
+        "createDashboard",
+        "personaDashboard",
+        "viewDashboard",
+        "deleteDashboard",
+        "removeTile",
+        "pinAnswer",
+        "peerBenchmark",
     }
 
 
@@ -106,6 +114,27 @@ def test_every_operation_matches_its_declared_responses(spec: Any) -> None:
     # The kit policy grants no export: a declared 403 with the error schema (SEC2-10).
     status, err = s("exportAnswer", params={"request_id": rid})
     assert status == 403 and err["error"]["code"] == "IF-AUTH-EXPORT"
+    # Dashboards (DB-01/02) and peers (OH-05), each response checked against its schema.
+    status, made = s("createDashboard", body={"title": "Spec check"})
+    assert status == 200
+    did = made["dashboard_id"]
+    status, pinned = s("pinAnswer", params={"request_id": rid}, body={"dashboard_id": did})
+    assert status == 200 and pinned["dashboard_id"] == did
+    status, view = s("viewDashboard", params={"dashboard_id": did})
+    assert status == 200 and len(view["tiles"]) == 1 and view["tiles"][0]["status"] == "answered"
+    assert s("listDashboards")[0] == 200
+    status, persona = s("personaDashboard", body={})
+    assert (
+        status == 200
+        and s("viewDashboard", params={"dashboard_id": persona["dashboard_id"]})[0] == 200
+    )
+    assert (
+        s("removeTile", params={"dashboard_id": did, "tile_id": pinned["tile_id"]}, body={})[0]
+        == 200
+    )
+    assert s("deleteDashboard", params={"dashboard_id": did}, body={})[0] == 200
+    status, err = s("peerBenchmark", params={"metric_id": "net_sales"})  # not published in the kit
+    assert status == 403 and err["error"]["code"] == "IF-AUTH-PEER"
 
 
 def test_error_responses_match_the_error_schema(spec: Any) -> None:
@@ -116,6 +145,8 @@ def test_error_responses_match_the_error_schema(spec: Any) -> None:
     assert s("howCalculated", params={"request_id": "0" * 32})[0] == 404
     assert s("feedback", params={"request_id": "0" * 32}, body={"rating": "up"})[0] == 404
     assert s("exportAnswer", params={"request_id": "0" * 32})[0] == 404
+    assert s("viewDashboard", params={"dashboard_id": "nope"})[0] == 404
+    assert s("createDashboard", body={"title": "x", "owner": "someone"})[0] == 400  # strict body
     bad = Spec(s.base, "a.b.c")
     assert bad("ask", body={"question": "x"})[0] == 401
 

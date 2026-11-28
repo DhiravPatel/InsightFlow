@@ -1903,3 +1903,68 @@ restart or span sidecar replicas; a persistent answer index is M18/M20 work if n
    `export` action and the transport implements `exportData`. The file comes from the server
    (watermarked, ADR-054) and is downloaded through an object URL. A refusal is announced in
    the live region.
+
+## ADR-056 — Dashboards, peer benchmarks and cache warm-up (M23)
+
+**Status:** accepted. Items 2, 4 and 6 need sign-off.
+
+1. **Tiles store IR, never results (DB-01, IF-SYS-044).**
+   - **Pinning:** pinning an answer stores its validated IR document, the same re-runnable
+     plan exports use. Migration 0008 adds `dashboards` and `dashboard_tiles`.
+   - **Viewing:** every view re-executes each tile under the *viewer's* policy through the
+     governed path, so a dashboard shared with a role shows each viewer their own scope. A
+     tile the viewer may not see is "not available to you", with no data.
+   - **Access:** only owners change a dashboard. A dashboard the caller cannot open looks
+     like a missing one.
+   - **Relative periods** resolve at view time.
+   - **Limit:** at most 24 tiles.
+2. **Persona dashboards (DB-02; needs sign-off).**
+   - **Tiles:** "my area" has one tile per KPI in the persona's set
+     (`personas.kpi_sets`, else metrics whose `persona_default` names the persona). Each
+     tile uses the persona's time default from X.2 (frontline today, manager this week vs
+     last week, VP and founder month to date vs last month, finance last month). Managers
+     and up also get a breakdown by the org-bound dimension.
+   - **Not done:** the natural-language request ("make me a dashboard for my area")
+     returning a dashboard would need a new route or action in the response contract.
+     Instead it is an API (`client.persona_dashboard`, `POST /dashboards/persona`,
+     `insightflow dashboard persona`).
+3. **Dashboard digests (DB-03).**
+   - **What renders:** a digest may name a `dashboard`. Each recipient gets its tiles,
+     executed under their own policy, as static HTML (tables and inline SVG bars, no
+     script). Recipients who cannot open the dashboard, or see nothing, get nothing.
+   - **Not done:** PNG and PDF rendering need `vl-convert` or a headless browser, which are
+     not installed here and would have to be downloaded. HTML only, stated.
+4. **Peer benchmarks (OH-05; needs sign-off).**
+   - **Eligibility:** only metrics published with `peer_benchmark: anonymized` and granted
+     to the caller.
+   - **The out-of-scope read:** the metric is computed for every member of the org-bound
+     dimension under a peer-only unscoped decision; small-cell suppression still applies.
+     This is the one read beyond the caller's row scope.
+   - **What leaves:** the caller's own members with their value and a rank bucket (top
+     10%, top 25%, above or below median, bottom 25%), the group size, and the peer median
+     and quartiles.
+   - **What never leaves:** another member's name, rank or individual value. With fewer
+     than `max(5, privacy.min_group_size)` peers, nothing is returned.
+   - **Direction and audit:** direction follows the metric. The narrative is
+     claim-checked. Audit records buckets, not values.
+   - **What 5 peers reveal:** quartiles of only 5 peers are values of individual (unnamed)
+     peers. That is the cost of the spec's minimum of 5; raise `privacy.min_group_size` to
+     widen it.
+   - **Not done:** "how does my store rank?" in natural language is an API for the same
+     reason as item 2 (a new route).
+5. **Cache warm-up (IF-SYS-112-V04).**
+   - **Command:** `insightflow run-job warm-cache` (or `client.warm_cache`) executes the
+     persona tiles of `cache.warmup.principals` into the answer cache, keyed by each
+     principal's policy fingerprint, before each tile in an idle window under the CPU cap
+     (the ADR-054 throttle).
+   - **Effect:** dashboard views are then served from the cache, as the test shows.
+   - **Measured and audited:** `cache.warmup` events.
+6. **HTTP surface (needs sign-off).** Additive routes on the browser endpoint and the sidecar,
+   plus OpenAPI:
+   - **Dashboards:** `GET`/`POST /dashboards`, `POST /dashboards/persona`,
+     `GET /dashboards/{id}`, `POST /dashboards/{id}/delete`,
+     `POST /dashboards/{id}/tiles/{t}/delete`.
+   - **Pins and peers:** `POST /answers/{id}/pin`, `GET /peers/{metric}`.
+   - **Why POST for deletes:** they keep the browser endpoint's same-origin and content-type
+     checks.
+   - **Contract:** the response schema is unchanged.

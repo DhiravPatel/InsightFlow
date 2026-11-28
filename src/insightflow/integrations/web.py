@@ -60,6 +60,7 @@ _FORBIDDEN = {
     "IF-AUTH-GOVERNANCE",
     "IF-AUTH-ORIGIN",
     "IF-AUTH-EXPORT",
+    "IF-AUTH-PEER",
 }
 SECURITY_HEADERS = {
     "cache-control": "no-store",
@@ -113,6 +114,75 @@ def _json(status: int, doc: Any) -> WebResponse:
         json.dumps(doc, default=str, separators=(",", ":")).encode(),
         {"content-type": "application/json; charset=utf-8", **SECURITY_HEADERS},
     )
+
+
+_DASH_ID = r"[a-z0-9][a-z0-9_.-]{0,63}"
+_DASH_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("GET", re.compile(r"^/dashboards$")),
+    ("POST", re.compile(r"^/dashboards$")),
+    ("POST", re.compile(r"^/dashboards/persona$")),
+    ("GET", re.compile(rf"^/dashboards/(?P<d>{_DASH_ID})$")),
+    ("POST", re.compile(rf"^/dashboards/(?P<d>{_DASH_ID})/delete$")),
+    ("POST", re.compile(rf"^/dashboards/(?P<d>{_DASH_ID})/tiles/(?P<t>t_[0-9a-f]{{12}})/delete$")),
+    ("POST", re.compile(r"^/answers/(?P<r>[0-9a-f]{32})/pin$")),
+    ("GET", re.compile(r"^/peers/(?P<m>[a-z][a-z0-9_]{0,63})$")),
+)
+
+
+def dashboard_call(
+    client: InsightFlow,
+    ctx: UserContext,
+    method: str,
+    path: str,
+    query: Mapping[str, str],
+    body: bytes,
+    *,
+    strict: bool,
+    now: datetime | None,
+) -> Any:
+    """Dashboards (DB-01/02), pins and peer benchmarks (OH-05) over HTTP. Returns the JSON
+    document, or ``None`` when ``path`` is not one of these routes. Shared by the browser
+    endpoint and the sidecar so both behave the same."""
+    for verb, rx in _DASH_ROUTES:
+        m = rx.match(path)
+        if m is None or verb != method:
+            continue
+        g = m.groupdict()
+        if path == "/dashboards" and method == "GET":
+            return {"dashboards": [d.model_dump(mode="json") for d in client.dashboards(ctx)]}
+        if path == "/dashboards":
+            doc = parse_json_object(body, {"title", "shared_roles"}, strict=strict)
+            roles = doc.get("shared_roles", [])
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+                raise RequestError("shared_roles must be a list of role names")
+            title = doc.get("title")
+            if not isinstance(title, str):
+                raise RequestError("title is required")
+            return {"dashboard_id": client.create_dashboard(ctx, title, shared_roles=roles)}
+        if path == "/dashboards/persona":
+            parse_json_object(body, set(), strict=strict)
+            return {"dashboard_id": client.persona_dashboard(ctx)}
+        if "r" in g:
+            doc = parse_json_object(body, {"dashboard_id", "title"}, strict=strict)
+            did, title = doc.get("dashboard_id"), doc.get("title")
+            if did is not None and (not isinstance(did, str) or not re.fullmatch(_DASH_ID, did)):
+                raise RequestError("dashboard_id is invalid")
+            if title is not None and not isinstance(title, str):
+                raise RequestError("title must be a string")
+            return client.pin(ctx, g["r"], dashboard_id=did, title=title).model_dump(mode="json")
+        if "m" in g:
+            period = query.get("period", "last_month")
+            return client.peer_benchmark(ctx, g["m"], period=period, now=now).model_dump(
+                mode="json"
+            )
+        if "t" in g:
+            client.remove_tile(ctx, g["d"], g["t"])
+            return {"removed": True}
+        if path.endswith("/delete"):
+            client.delete_dashboard(ctx, g["d"])
+            return {"deleted": True}
+        return client.dashboard(ctx, g["d"], now=now).model_dump(mode="json")
+    return None
 
 
 def export_response(client: InsightFlow, ctx: UserContext, rid: str, fmt: str) -> WebResponse:
@@ -297,4 +367,9 @@ class AskEndpoint:
                 return _json(200, {"recorded": True})
             if what == "export" and method == "GET":
                 return export_response(self.client, ctx, rid, req.query.get("format", "csv"))
+        out = dashboard_call(
+            self.client, ctx, method, path, req.query, req.body, strict=False, now=self._at()
+        )
+        if out is not None:
+            return _json(200, out)
         raise RequestError("not found", code="IF-REQUEST-UNKNOWN")

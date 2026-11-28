@@ -336,6 +336,46 @@ def _cmd_explain(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_dashboard(args: argparse.Namespace) -> int:
+    """DB-01/02: list, show (re-run under the --user's policy) or build a persona dashboard."""
+    import json
+    from datetime import datetime
+
+    now = datetime.fromisoformat(args.now) if getattr(args, "now", None) else None
+    with _client(args) as client:
+        ctx = _cli_ctx(args)
+        if args.dashboard_command == "list":
+            for d in client.dashboards(ctx):
+                owner = ", owner" if d.owner else ""
+                print(f"  {d.dashboard_id}  {d.title}  ({d.kind}, {d.tiles} tiles{owner})")
+            return EXIT_OK
+        if args.dashboard_command == "persona":
+            print(client.persona_dashboard(ctx))
+            return EXIT_OK
+        view = client.dashboard(ctx, args.dashboard_id, now=now)
+    if args.json:
+        print(json.dumps(view.model_dump(mode="json"), indent=2))
+        return EXIT_OK
+    print(f"{view.title} ({view.kind})")
+    for t in view.tiles:
+        flag = "" if t.certified or t.status != "answered" else " [uncertified]"
+        print(f"  - {t.title}: {t.answer}{flag}")
+    return EXIT_OK
+
+
+def _cmd_peers(args: argparse.Namespace) -> int:
+    """OH-05: anonymized peer benchmark for the --user."""
+    from datetime import datetime
+
+    now = datetime.fromisoformat(args.now) if args.now else None
+    with _client(args) as client:
+        b = client.peer_benchmark(_cli_ctx(args), args.metric, period=args.period, now=now)
+    print(b.answer)
+    for st in b.standings:
+        print(f"  {st.member}: {st.bucket}")
+    return EXIT_OK
+
+
 def _cmd_index_values(args: argparse.Namespace) -> int:
     with _client(args) as client:
         built = client.build_value_index(_cli_ctx(args), args.source, args.dimension or None)
@@ -712,6 +752,18 @@ def _cmd_run_job(args: argparse.Namespace) -> int:
     if now.tzinfo is None:
         print("error: --now must include a UTC offset", file=sys.stderr)
         return EXIT_FAIL
+    if args.job == "warm-cache":  # IF-SYS-112-V04: persona tiles into the cache, CPU-capped
+        with _client(args) as client:
+            rep = client.warm_cache(now=now)
+        if not rep["enabled"]:
+            print(f"warm-cache skipped: {rep['reason']}")
+            return EXIT_OK
+        print(
+            f"warm-cache: {rep['tiles']} tiles for {len(rep['principals'])} principals, "
+            f"{rep['errors']} errors, {rep['cache_bytes_added']} bytes added, "
+            f"CPU {rep['cpu_percent']}% (cap {rep['max_cpu_percent']}%)"
+        )
+        return EXIT_FAIL if rep["errors"] else EXIT_OK
     with _client(args) as client:
         try:
             defs = _load_digests(client)
@@ -965,9 +1017,11 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p.add_argument("--config", required=True, help="path to insightflow.yaml")
     p.set_defaults(func=_cmd_mcp_serve)
 
-    p = sub.add_parser("run-job", help="run a scheduled job: digest:<id>, or --due (T4)")
+    p = sub.add_parser(
+        "run-job", help="run a scheduled job: digest:<id>, warm-cache, or --due (T4)"
+    )
     common(p)
-    p.add_argument("job", nargs="?", help="digest:<id>")
+    p.add_argument("job", nargs="?", help="digest:<id> or warm-cache")
     p.add_argument("--due", action="store_true", help="run every digest due in the last 24 h")
     p.add_argument("--now", help="ISO time with offset (default: now); for replays and tests")
     p.add_argument("--force", action="store_true", help="re-send already delivered periods")
@@ -1135,6 +1189,29 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p.add_argument("--metric", required=True)
     p.add_argument("--note")
     p.set_defaults(func=_cmd_certify)
+
+    db = sub.add_parser(
+        "dashboard", help="dashboards: tiles re-run under your own policy (DB-01/02)"
+    )
+    dbs = db.add_subparsers(dest="dashboard_command", required=True)
+    p = dbs.add_parser("list", help="dashboards you own or that are shared with your roles")
+    common(p)
+    p.set_defaults(func=_cmd_dashboard)
+    p = dbs.add_parser("persona", help="build 'my area' from your persona KPI set")
+    common(p)
+    p.set_defaults(func=_cmd_dashboard)
+    p = dbs.add_parser("show", help="re-run every tile of a dashboard as you")
+    common(p)
+    p.add_argument("dashboard_id")
+    p.add_argument("--now", help="ISO time to resolve relative periods (default: now)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_dashboard)
+    p = sub.add_parser("peers", help="anonymized peer benchmark for a published metric (OH-05)")
+    common(p)
+    p.add_argument("metric")
+    p.add_argument("--period", default="last_month")
+    p.add_argument("--now", help="ISO time to resolve the period (default: now)")
+    p.set_defaults(func=_cmd_peers)
 
     for name, func, help_ in (
         ("ask", _cmd_ask, "ask a business question"),

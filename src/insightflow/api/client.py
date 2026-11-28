@@ -24,8 +24,11 @@ from typing import Any, Literal
 
 import yaml
 
+from insightflow.api import dashboards as dash
 from insightflow.api.ask import AskService
 from insightflow.api.export import ExportResult
+from insightflow.api.peers import PeerBenchmark
+from insightflow.api.peers import benchmark as _peer_benchmark
 from insightflow.api.refresh import IdleThrottle, RefreshResult
 from insightflow.api.response import AskResponse
 from insightflow.audit.log import AuditEvent, AuditLog
@@ -818,6 +821,163 @@ class InsightFlow:
         ctx = self._ctx(ctx)
         assert self._service is not None
         return self._service.export(ctx, request_id, fmt=fmt, at=at)
+
+    # -- dashboards, peers, warm-up (DB-01/02, IF-SYS-044, OH-05, IF-SYS-112-V04) -----------
+
+    def pin(
+        self,
+        ctx: UserContext,
+        request_id: str,
+        *,
+        dashboard_id: str | None = None,
+        title: str | None = None,
+    ) -> dash.PinResult:
+        """DB-01: pin one of ``ctx``'s answers. The tile stores the IR plan, not the result."""
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        out = dash.pin(
+            self._service, store, ctx, request_id, dashboard_id=dashboard_id, title=title
+        )
+        self._audit_event(
+            ctx, "dashboard.pin", "ok", {"dashboard_id": out.dashboard_id, "tile_id": out.tile_id}
+        )
+        return out
+
+    def create_dashboard(
+        self, ctx: UserContext, title: str, *, shared_roles: Sequence[str] = ()
+    ) -> str:
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        did = dash.create(store, ctx, title, tuple(shared_roles))
+        self._audit_event(
+            ctx,
+            "dashboard.create",
+            "ok",
+            {"dashboard_id": did, "shared_roles": sorted(shared_roles)},
+        )
+        return did
+
+    def persona_dashboard(self, ctx: UserContext, *, source_id: str | None = None) -> str:
+        """DB-02: "make me a dashboard for my area": tiles from the persona KPI set."""
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        persona = self.persona(ctx).persona
+        did = dash.persona_dashboard(
+            self._service, store, ctx, persona, self._default_source(source_id)
+        )
+        self._audit_event(ctx, "dashboard.persona", "ok", {"dashboard_id": did, "persona": persona})
+        return did
+
+    def dashboards(self, ctx: UserContext) -> list[dash.DashboardSummary]:
+        return dash.summaries(self._require_open(), self._ctx(ctx))
+
+    def dashboard(
+        self, ctx: UserContext, dashboard_id: str, *, now: datetime | None = None
+    ) -> dash.DashboardView:
+        """Every tile re-executed under the *viewer's* policy (DB-01)."""
+        store = self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return dash.view(self._service, store, ctx, dashboard_id, now=now)
+
+    def remove_tile(self, ctx: UserContext, dashboard_id: str, tile_id: str) -> None:
+        ctx = self._ctx(ctx)
+        dash.remove_tile(self._require_open(), ctx, dashboard_id, tile_id)
+        self._audit_event(
+            ctx, "dashboard.remove_tile", "ok", {"dashboard_id": dashboard_id, "tile_id": tile_id}
+        )
+
+    def delete_dashboard(self, ctx: UserContext, dashboard_id: str) -> None:
+        ctx = self._ctx(ctx)
+        dash.delete(self._require_open(), ctx, dashboard_id)
+        self._audit_event(ctx, "dashboard.delete", "ok", {"dashboard_id": dashboard_id})
+
+    def peer_benchmark(
+        self,
+        ctx: UserContext,
+        metric_id: str,
+        *,
+        period: str = "last_month",
+        source_id: str | None = None,
+        now: datetime | None = None,
+    ) -> PeerBenchmark:
+        """OH-05: the principal's own members ranked into buckets among all peers."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return _peer_benchmark(
+            self._service,
+            ctx,
+            metric_id,
+            period=period,
+            source_id=self._default_source(source_id),
+            now=now,
+        )
+
+    def warm_cache(
+        self,
+        *,
+        now: datetime | None = None,
+        max_cpu_percent: int | None = None,
+        idle_after_s: float | None = None,
+    ) -> dict[str, Any]:
+        """IF-SYS-112-V04: pre-compute the persona KPI tiles of ``cache.warmup.principals`` into
+        the answer cache, in idle windows under a CPU cap. Returns measured statistics."""
+        self._require_open()
+        assert self._service is not None
+        assert self._admission is not None
+        cfg = self._loaded.config
+        if self._cache is None or not self._cache.enabled:
+            return {"enabled": False, "reason": "the answer cache is disabled", "tiles": 0}
+        rc = cfg.retrieval.refresh
+        throttle = IdleThrottle(
+            self._admission,
+            max_cpu_percent=max_cpu_percent or cfg.cache.warmup.max_cpu_percent,
+            idle_after_s=rc.idle_after_s if idle_after_s is None else idle_after_s,
+            max_idle_wait_s=rc.max_idle_wait_s,
+        )
+        before = self._cache.size_bytes()
+        tiles = errors = 0
+        principals = []
+        for ident in cfg.cache.warmup.principals:
+            ctx = self._ctx(UserContext(**ident.model_dump()))
+            persona = self.persona(ctx).persona
+            principals.append({"user_id": ctx.user_id, "persona": persona})
+            for _title, doc in dash.persona_documents(self._service, ctx, persona):
+                throttle()
+                r = self._service.execute_document(
+                    doc, ctx, source_id=self._default_source(None), now=now, use_cache=True
+                )
+                tiles += 1
+                errors += r.status in ("failed",)
+        throttle.finish()
+        out = {
+            "enabled": True,
+            "principals": principals,
+            "tiles": tiles,
+            "errors": errors,
+            "cache_bytes_added": self._cache.size_bytes() - before,
+            "waited_s": round(throttle.waited_s, 3),
+            "slept_s": round(throttle.slept_s, 3),
+            "cpu_percent": round(100 * throttle.cpu_s / throttle.wall_s, 1)
+            if throttle.wall_s
+            else 0.0,
+            "max_cpu_percent": throttle.max_cpu_percent,
+        }
+        if self._audit is not None:
+            self._audit.append(
+                AuditEvent(
+                    "*",
+                    "warmup",
+                    "cache.warmup",
+                    "ok",
+                    None,
+                    {k: v for k, v in out.items() if k != "principals"},
+                )
+            )
+        return out
 
     FEEDBACK_REASONS = frozenset(
         {"wrong_number", "wrong_metric", "wrong_scope", "wrong_period", "unclear", "slow", "other"}

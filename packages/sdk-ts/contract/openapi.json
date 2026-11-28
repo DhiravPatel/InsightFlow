@@ -636,6 +636,705 @@
         }
       }
     },
+    "/v1/dashboards": {
+      "get": {
+        "operationId": "listDashboards",
+        "summary": "Dashboards the caller owns or that are shared with their roles",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dashboards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDashboard",
+        "summary": "Create an empty dashboard (DB-01)",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDashboardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboards/persona": {
+      "post": {
+        "operationId": "personaDashboard",
+        "summary": "Build 'my area' from the caller's persona KPI set (DB-02)",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Built",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboards/{dashboard_id}": {
+      "get": {
+        "operationId": "viewDashboard",
+        "summary": "Every tile re-executed under the caller's own policy",
+        "parameters": [
+          {
+            "name": "dashboard_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Admission control (IF-EXEC-ADMISSION-RATE, -BUSY, -BUDGET, -COST).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboards/{dashboard_id}/delete": {
+      "post": {
+        "operationId": "deleteDashboard",
+        "summary": "Delete a dashboard (owner only)",
+        "parameters": [
+          {
+            "name": "dashboard_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dashboards/{dashboard_id}/tiles/{tile_id}/delete": {
+      "post": {
+        "operationId": "removeTile",
+        "summary": "Remove a tile (owner only)",
+        "parameters": [
+          {
+            "name": "dashboard_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+            }
+          },
+          {
+            "name": "tile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^t_[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/answers/{request_id}/pin": {
+      "post": {
+        "operationId": "pinAnswer",
+        "summary": "Pin an answer's plan (IR, never results) as a dashboard tile",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/peers/{metric_id}": {
+      "get": {
+        "operationId": "peerBenchmark",
+        "summary": "Anonymized peer benchmark: own members in rank buckets, peer median and quartiles, at least 5 peers (OH-05)",
+        "parameters": [
+          {
+            "name": "metric_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "last_month",
+              "enum": [
+                "today",
+                "yesterday",
+                "this_week",
+                "last_week",
+                "this_month",
+                "last_month",
+                "last_quarter"
+              ]
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Benchmark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeerBenchmark"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/answers/{request_id}/export": {
       "get": {
         "operationId": "exportAnswer",
@@ -1517,6 +2216,313 @@
         "title": "AskResponse",
         "type": "object"
       },
+      "TileView": {
+        "additionalProperties": false,
+        "properties": {
+          "tile_id": {
+            "title": "Tile Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "answered",
+              "partial",
+              "denied",
+              "failed",
+              "abstained",
+              "unsupported"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "answer": {
+            "default": "",
+            "title": "Answer",
+            "type": "string"
+          },
+          "certified": {
+            "default": false,
+            "title": "Certified",
+            "type": "boolean"
+          },
+          "kpis": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KPI"
+            },
+            "title": "Kpis",
+            "type": "array"
+          },
+          "visualizations": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Visualizations",
+            "type": "array"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataBlock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limitations": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "route": {
+            "default": "",
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tile_id",
+          "title",
+          "status"
+        ],
+        "title": "TileView",
+        "type": "object"
+      },
+      "DashboardView": {
+        "additionalProperties": false,
+        "properties": {
+          "dashboard_id": {
+            "title": "Dashboard Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "pinned",
+              "persona"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Persona"
+          },
+          "tiles": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TileView"
+            },
+            "maxItems": 24,
+            "title": "Tiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dashboard_id",
+          "title",
+          "kind"
+        ],
+        "title": "DashboardView",
+        "type": "object"
+      },
+      "DashboardSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "dashboard_id": {
+            "title": "Dashboard Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "pinned",
+              "persona"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "boolean"
+          },
+          "tiles": {
+            "title": "Tiles",
+            "type": "integer"
+          },
+          "shared_roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Roles",
+            "type": "array"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dashboard_id",
+          "title",
+          "kind",
+          "owner",
+          "tiles",
+          "updated_at"
+        ],
+        "title": "DashboardSummary",
+        "type": "object"
+      },
+      "PinResult": {
+        "additionalProperties": false,
+        "properties": {
+          "dashboard_id": {
+            "title": "Dashboard Id",
+            "type": "string"
+          },
+          "tile_id": {
+            "title": "Tile Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dashboard_id",
+          "tile_id",
+          "title"
+        ],
+        "title": "PinResult",
+        "type": "object"
+      },
+      "PeerStanding": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "title": "Member",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "bucket": {
+            "enum": [
+              "top 10%",
+              "top 25%",
+              "above median",
+              "below median",
+              "bottom 25%"
+            ],
+            "title": "Bucket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member",
+          "value",
+          "bucket"
+        ],
+        "title": "PeerStanding",
+        "type": "object"
+      },
+      "PeerBenchmark": {
+        "additionalProperties": false,
+        "properties": {
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "peers": {
+            "title": "Peers",
+            "type": "integer"
+          },
+          "median": {
+            "title": "Median",
+            "type": "string"
+          },
+          "lower_quartile": {
+            "title": "Lower Quartile",
+            "type": "string"
+          },
+          "upper_quartile": {
+            "title": "Upper Quartile",
+            "type": "string"
+          },
+          "standings": {
+            "items": {
+              "$ref": "#/components/schemas/PeerStanding"
+            },
+            "title": "Standings",
+            "type": "array"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric_id",
+          "period",
+          "dimension",
+          "peers",
+          "median",
+          "lower_quartile",
+          "upper_quartile",
+          "standings",
+          "answer"
+        ],
+        "title": "PeerBenchmark",
+        "type": "object"
+      },
       "Error": {
         "type": "object",
         "additionalProperties": false,
@@ -1540,6 +2546,97 @@
                 "type": "string"
               }
             }
+          }
+        }
+      },
+      "DashboardList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dashboards"
+        ],
+        "properties": {
+          "dashboards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DashboardSummary"
+            }
+          }
+        }
+      },
+      "CreateDashboardRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "shared_roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        }
+      },
+      "DashboardCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dashboard_id"
+        ],
+        "properties": {
+          "dashboard_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PinRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      },
+      "EmptyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "Deleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "const": true
+          }
+        }
+      },
+      "Removed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "const": true
           }
         }
       },

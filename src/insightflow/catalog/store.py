@@ -818,6 +818,91 @@ class MetadataStore:
             ).fetchall()
         return frozenset((str(m), int(v)) for m, v in rows)
 
+    # -- dashboards (DB-01, DB-02, IF-SYS-044) -------------------------------------------
+
+    def put_dashboard(self, tenant_id: str, d: dict[str, Any]) -> None:
+        now = _now()
+        with self.transaction() as con:
+            con.execute(
+                "INSERT INTO dashboards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (tenant_id, dashboard_id) DO UPDATE SET title=excluded.title, "
+                "shared_roles=excluded.shared_roles, updated_at=excluded.updated_at",
+                (tenant_id, d["dashboard_id"], d["owner_id"], d["title"], d["kind"],
+                 d.get("persona"), json.dumps(sorted(d.get("shared_roles", ()))), now, now),
+            )  # fmt: skip
+
+    def dashboard(self, tenant_id: str, dashboard_id: str) -> dict[str, Any] | None:
+        rows = self.query(
+            "SELECT dashboard_id, owner_id, title, kind, persona, shared_roles, created_at, "
+            "updated_at FROM dashboards WHERE tenant_id = ? AND dashboard_id = ?",
+            (tenant_id, dashboard_id),
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return {"dashboard_id": r[0], "owner_id": r[1], "title": r[2], "kind": r[3],
+                "persona": r[4], "shared_roles": json.loads(r[5]), "created_at": r[6],
+                "updated_at": r[7]}  # fmt: skip
+
+    def dashboards(self, tenant_id: str) -> list[dict[str, Any]]:
+        ids = self.query(
+            "SELECT dashboard_id FROM dashboards WHERE tenant_id = ? ORDER BY updated_at DESC",
+            (tenant_id,),
+        )
+        return [d for (i,) in ids if (d := self.dashboard(tenant_id, i)) is not None]
+
+    def delete_dashboard(self, tenant_id: str, dashboard_id: str) -> bool:
+        with self.transaction() as con:
+            con.execute(
+                "DELETE FROM dashboard_tiles WHERE tenant_id = ? AND dashboard_id = ?",
+                (tenant_id, dashboard_id),
+            )
+            cur = con.execute(
+                "DELETE FROM dashboards WHERE tenant_id = ? AND dashboard_id = ?",
+                (tenant_id, dashboard_id),
+            )
+            return bool(cur.rowcount > 0)
+
+    def put_tile(self, tenant_id: str, dashboard_id: str, t: dict[str, Any]) -> None:
+        with self.transaction() as con:
+            pos = t.get("position")
+            if pos is None:
+                row = con.execute(
+                    "SELECT COALESCE(MAX(position), -1) + 1 FROM dashboard_tiles "
+                    "WHERE tenant_id = ? AND dashboard_id = ?",
+                    (tenant_id, dashboard_id),
+                ).fetchone()
+                pos = int(row[0])
+            con.execute(
+                "INSERT INTO dashboard_tiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (tenant_id, dashboard_id, t["tile_id"], pos, t["title"], t["ir_json"],
+                 t["ir_hash"], t["source_id"], t.get("question", ""), t["created_by"], _now()),
+            )  # fmt: skip
+            con.execute(
+                "UPDATE dashboards SET updated_at = ? WHERE tenant_id = ? AND dashboard_id = ?",
+                (_now(), tenant_id, dashboard_id),
+            )
+
+    def tiles(self, tenant_id: str, dashboard_id: str) -> list[dict[str, Any]]:
+        rows = self.query(
+            "SELECT tile_id, position, title, ir_json, ir_hash, source_id, question, created_by, "
+            "created_at FROM dashboard_tiles WHERE tenant_id = ? AND dashboard_id = ? "
+            "ORDER BY position, tile_id",
+            (tenant_id, dashboard_id),
+        )
+        keys = ("tile_id", "position", "title", "ir_json", "ir_hash", "source_id", "question",
+                "created_by", "created_at")  # fmt: skip
+        return [dict(zip(keys, r, strict=True)) for r in rows]
+
+    def delete_tile(self, tenant_id: str, dashboard_id: str, tile_id: str) -> bool:
+        with self.transaction() as con:
+            cur = con.execute(
+                "DELETE FROM dashboard_tiles WHERE tenant_id = ? AND dashboard_id = ? "
+                "AND tile_id = ?",
+                (tenant_id, dashboard_id, tile_id),
+            )
+            return bool(cur.rowcount > 0)
+
 
 def snapshot_from_obj(obj: dict[str, Any]) -> CatalogSnapshot:
     tables = tuple(

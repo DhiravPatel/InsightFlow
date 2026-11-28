@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 12 (M22: plugin system: custom agent tools and templates, document loaders, chart types, YAML dictionaries; UI export button).**
+**Status: Phase 13 (M23: dashboards whose tiles re-run under each viewer's policy, persona dashboards, dashboard digests, anonymized peer benchmarks, cache warm-up).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -32,7 +32,21 @@ Phase 4 adds:
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
 
-Phase 12 adds extension points ([docs/guides/plugins.md](docs/guides/plugins.md)):
+Phase 13 adds dashboards and benchmarks:
+
+- **Pinned tiles** store the question's plan, never its numbers. Each viewer sees each tile
+  re-run under their own access, so one dashboard shared with managers shows every manager
+  their own stores.
+- **"My area" dashboards** are built from the persona's KPI set and time defaults.
+- **Dashboard digests** deliver the tiles as static HTML to each recipient, again under
+  their own access.
+- **"How does my store rank?"** (`client.peer_benchmark`, `GET /peers/<metric>`): your own
+  stores' rank buckets against at least 5 peers, with the peer median. No other store's
+  name or value is shown.
+- **Warm-up:** `insightflow run-job warm-cache` pre-computes persona dashboards in idle
+  time under a CPU cap.
+
+Phase 12 added extension points ([docs/guides/plugins.md](docs/guides/plugins.md)):
 
 - **Agent tools and templates.** Tools have closed JSON Schema arguments and policy
   annotations checked on every call, and are read-only under the zero-cost profile. They
@@ -174,6 +188,9 @@ insightflow restore     --config insightflow.yaml --from /backups/catalog.db   #
 insightflow bugreport   --config insightflow.yaml --out bugreport.zip          # redacted, local
 insightflow security differencing --config insightflow.yaml                    # exit 2 on findings
 insightflow documents refresh ./docs --config insightflow.yaml --user gov --role governance
+insightflow dashboard persona --config insightflow.yaml --user u1 --role store_manager
+insightflow peers net_sales --config insightflow.yaml --user u1 --role store_manager
+insightflow run-job warm-cache --config insightflow.yaml
 insightflow documents ingest ./docs/sop --config insightflow.yaml --user gov --role governance \
     --remove-missing                                              # index SOPs / policies / targets
 insightflow documents list --config insightflow.yaml --user gov --role governance

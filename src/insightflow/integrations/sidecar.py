@@ -20,6 +20,14 @@ Routes (all JSON, ``/v1`` prefix)::
     GET  /v1/answers/{request_id}/how       UI-01 "how calculated"
     POST /v1/answers/{request_id}/feedback  {"rating": "up"|"down", "reason"?, "comment"?}
     GET  /v1/answers/{request_id}/export    ?format=csv|json; needs a ``can_export`` grant
+    GET  /v1/dashboards                     dashboards the principal may open (DB-01)
+    POST /v1/dashboards                     {"title", "shared_roles"?}
+    POST /v1/dashboards/persona             build "my area" from the persona KPI set (DB-02)
+    GET  /v1/dashboards/{id}                every tile re-run under the caller's policy
+    POST /v1/dashboards/{id}/delete         owner only
+    POST /v1/dashboards/{id}/tiles/{t}/delete
+    POST /v1/answers/{request_id}/pin       {"dashboard_id"?, "title"?}
+    GET  /v1/peers/{metric_id}?period=      anonymized peer benchmark (OH-05)
     GET  /v1/metrics                        Prometheus text (only with
                                             ``observability.metrics_endpoint: true``)
 
@@ -302,6 +310,24 @@ def create_app(
         assert isinstance(out.body, bytes)
         return Response(out.body, status_code=out.status, headers=out.headers)
 
+    async def dashboards_route(request: Request, ctx: UserContext) -> Response:
+        from insightflow.integrations.web import dashboard_call
+
+        raw = await request.body() if request.method == "POST" else b""
+        if request.method == "POST":
+            if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                raise RequestError("content-type must be application/json")
+            if len(raw) > max_body_bytes:
+                raise RequestError("request body is too large", code="IF-REQUEST-TOO-LARGE")
+        path = "/" + request.url.path.removeprefix("/v1/").rstrip("/")
+        out = await run_in_threadpool(
+            dashboard_call, client, ctx, request.method, path, dict(request.query_params), raw,
+            strict=True, now=at(),
+        )  # fmt: skip
+        if out is None:
+            raise RequestError("not found", code="IF-REQUEST-UNKNOWN")
+        return JSONResponse(out)
+
     async def metrics(request: Request) -> Response:
         if "origin" in request.headers:  # scrapers are backends, never browsers
             return error("IF-AUTH-BROWSER", "browser requests are not accepted", 403)
@@ -320,6 +346,10 @@ def create_app(
         Route("/v1/answers/{request_id}/how", guarded(how), methods=["GET"]),
         Route("/v1/answers/{request_id}/feedback", guarded(feedback), methods=["POST"]),
         Route("/v1/answers/{request_id}/export", guarded(export), methods=["GET"]),
+        Route("/v1/answers/{request_id}/pin", guarded(dashboards_route), methods=["POST"]),
+        Route("/v1/dashboards", guarded(dashboards_route), methods=["GET", "POST"]),
+        Route("/v1/dashboards/{rest:path}", guarded(dashboards_route), methods=["GET", "POST"]),
+        Route("/v1/peers/{metric_id}", guarded(dashboards_route), methods=["GET"]),
     ]
     if client.config.config.observability.metrics_endpoint:
         routes.append(Route("/v1/metrics", metrics, methods=["GET"]))

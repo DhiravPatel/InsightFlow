@@ -136,6 +136,24 @@ Schedule it from cron next to `run-job`.
 - **Security report:** `make security-report` re-runs the tests behind every Part XV control
   and writes `docs/eval/security-report.md`.
 
+## Dashboards, peer benchmarks and warm-up (DB-01..03, OH-05, IF-SYS-112-V04)
+
+- **Tiles hold plans, not numbers.** `POST /answers/<id>/pin`, `client.pin()` or
+  `insightflow dashboard ...` save a tile. Every view re-runs each tile as the viewer, so
+  sharing a dashboard with a role (`shared_roles`) shows each person only their own scope.
+  Dashboard views are audited as `execute` events.
+- **"My area":** `insightflow dashboard persona --user ...` builds tiles from the persona KPI
+  set. Override the set in config:
+  `personas.kpi_sets: {manager: [net_sales, discount_pct]}`.
+- **Digests of a dashboard:** add `dashboard: <id>` to a digest. Each recipient gets static
+  HTML of the tiles they may see. Recipients who cannot open the dashboard get nothing.
+- **Peer benchmarks:** publish a metric with `peer_benchmark: anonymized` in the semantic
+  model. Users then see their own stores' rank buckets and the peer median and quartiles,
+  never other stores. At least `max(5, privacy.min_group_size)` peers are required.
+- **Warm-up:** list principals under `cache.warmup.principals` and schedule
+  `insightflow run-job warm-cache` before working hours. It runs in idle windows under
+  `cache.warmup.max_cpu_percent`, and dashboards then open from the cache.
+
 ## Support bundle (ZC-OPS-08)
 
 ```sh

@@ -490,15 +490,17 @@ class AskService:
         *,
         source_id: str,
         now: datetime | None = None,
+        use_cache: bool = False,
     ) -> AskResponse:
-        """Run an already-validated IR document under ``ctx``'s policy, bypassing the answer
-        cache (eval reference results, EV-02). Scope, ACLs and checks apply as for ``ask``."""
+        """Run an already-validated IR document under ``ctx``'s policy. The answer cache is
+        bypassed (eval reference results, EV-02) unless ``use_cache`` (dashboards, warm-up).
+        Scope, ACLs and checks apply as for ``ask``."""
         now = now or datetime.now(UTC)
         p = self.plan("reference query", ctx, now)  # persona, policy and model only
         if p.route.rule == "R1" and p.question is None:
             return self._simple(p, "denied", "deny", GENERIC_DENIAL)
         p.understanding = None
-        p.use_cache = False
+        p.use_cache = use_cache
         p.route = replace(
             p.route,
             rule="REF",

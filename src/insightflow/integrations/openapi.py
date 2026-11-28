@@ -67,6 +67,14 @@ def document(server_url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
     defs = ask_schema.pop("$defs", {})
     schemas: dict[str, Any] = {k: _rewrite(v) for k, v in defs.items()}
     schemas["AskResponse"] = _rewrite(ask_schema)
+    from insightflow.api.dashboards import DashboardSummary, DashboardView, PinResult
+    from insightflow.api.peers import PeerBenchmark
+
+    for model in (DashboardView, DashboardSummary, PinResult, PeerBenchmark):
+        sch = model.model_json_schema(mode="serialization", ref_template="#/$defs/{model}")
+        for k, v in sch.pop("$defs", {}).items():
+            schemas.setdefault(k, _rewrite(v))
+        schemas[model.__name__] = _rewrite(sch)
     id_pattern = r"^[A-Za-z0-9_.:-]{1,128}$"
     schemas.update(
         {
@@ -85,6 +93,51 @@ def document(server_url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
                         },
                     }
                 },
+            },
+            "DashboardList": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["dashboards"],
+                "properties": {"dashboards": {"type": "array", "items": _ref("DashboardSummary")}},
+            },
+            "CreateDashboardRequest": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["title"],
+                "properties": {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                    "shared_roles": {
+                        "type": "array",
+                        "items": {"type": "string", "pattern": id_pattern},
+                    },
+                },
+            },
+            "DashboardCreated": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["dashboard_id"],
+                "properties": {"dashboard_id": {"type": "string"}},
+            },
+            "PinRequest": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "dashboard_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"},
+                    "title": {"type": "string", "maxLength": 120},
+                },
+            },
+            "EmptyRequest": {"type": "object", "additionalProperties": False, "properties": {}},
+            "Deleted": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["deleted"],
+                "properties": {"deleted": {"const": True}},
+            },
+            "Removed": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["removed"],
+                "properties": {"removed": {"const": True}},
             },
             "AskRequest": {
                 "type": "object",
@@ -190,6 +243,12 @@ def document(server_url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
         "in": "path",
         "required": True,
         "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    }
+    dash_id = {
+        "name": "dashboard_id",
+        "in": "path",
+        "required": True,
+        "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"},
     }
     correlation = {
         "name": "X-Correlation-Id",
@@ -317,6 +376,134 @@ def document(server_url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
                     "responses": {
                         "200": _ok("FeedbackRecorded", "Recorded"),
                         **_errors(400, 401, 403, 404, 413, 503),
+                    },
+                }
+            },
+            "/v1/dashboards": {
+                "get": {
+                    "operationId": "listDashboards",
+                    "summary": "Dashboards the caller owns or that are shared with their roles",
+                    "parameters": [correlation],
+                    "responses": {
+                        "200": _ok("DashboardList", "Dashboards"),
+                        **_errors(401, 403, 503),
+                    },
+                },
+                "post": {
+                    "operationId": "createDashboard",
+                    "summary": "Create an empty dashboard (DB-01)",
+                    "parameters": [correlation],
+                    "requestBody": _json_body("CreateDashboardRequest"),
+                    "responses": {
+                        "200": _ok("DashboardCreated", "Created"),
+                        **_errors(400, 401, 403, 413, 503),
+                    },
+                },
+            },
+            "/v1/dashboards/persona": {
+                "post": {
+                    "operationId": "personaDashboard",
+                    "summary": "Build 'my area' from the caller's persona KPI set (DB-02)",
+                    "parameters": [correlation],
+                    "requestBody": _json_body("EmptyRequest"),
+                    "responses": {
+                        "200": _ok("DashboardCreated", "Built"),
+                        **_errors(400, 401, 403, 503),
+                    },
+                }
+            },
+            "/v1/dashboards/{dashboard_id}": {
+                "get": {
+                    "operationId": "viewDashboard",
+                    "summary": "Every tile re-executed under the caller's own policy",
+                    "parameters": [dash_id, correlation],
+                    "responses": {
+                        "200": _ok("DashboardView", "Tiles"),
+                        **_errors(401, 403, 404, 429, 503),
+                    },
+                }
+            },
+            "/v1/dashboards/{dashboard_id}/delete": {
+                "post": {
+                    "operationId": "deleteDashboard",
+                    "summary": "Delete a dashboard (owner only)",
+                    "parameters": [dash_id, correlation],
+                    "requestBody": _json_body("EmptyRequest"),
+                    "responses": {
+                        "200": _ok("Deleted", "Deleted"),
+                        **_errors(401, 403, 404, 503),
+                    },
+                }
+            },
+            "/v1/dashboards/{dashboard_id}/tiles/{tile_id}/delete": {
+                "post": {
+                    "operationId": "removeTile",
+                    "summary": "Remove a tile (owner only)",
+                    "parameters": [
+                        dash_id,
+                        {
+                            "name": "tile_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string", "pattern": "^t_[0-9a-f]{12}$"},
+                        },
+                        correlation,
+                    ],
+                    "requestBody": _json_body("EmptyRequest"),
+                    "responses": {
+                        "200": _ok("Removed", "Removed"),
+                        **_errors(401, 403, 404, 503),
+                    },
+                }
+            },
+            "/v1/answers/{request_id}/pin": {
+                "post": {
+                    "operationId": "pinAnswer",
+                    "summary": "Pin an answer's plan (IR, never results) as a dashboard tile",
+                    "parameters": [rid, correlation],
+                    "requestBody": _json_body("PinRequest"),
+                    "responses": {
+                        "200": _ok("PinResult", "Pinned"),
+                        **_errors(400, 401, 403, 404, 503),
+                    },
+                }
+            },
+            "/v1/peers/{metric_id}": {
+                "get": {
+                    "operationId": "peerBenchmark",
+                    "summary": (
+                        "Anonymized peer benchmark: own members in rank buckets, peer median and "
+                        "quartiles, at least 5 peers (OH-05)"
+                    ),
+                    "parameters": [
+                        {
+                            "name": "metric_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+                        },
+                        {
+                            "name": "period",
+                            "in": "query",
+                            "schema": {
+                                "type": "string",
+                                "default": "last_month",
+                                "enum": [
+                                    "today",
+                                    "yesterday",
+                                    "this_week",
+                                    "last_week",
+                                    "this_month",
+                                    "last_month",
+                                    "last_quarter",
+                                ],
+                            },
+                        },
+                        correlation,
+                    ],
+                    "responses": {
+                        "200": _ok("PeerBenchmark", "Benchmark"),
+                        **_errors(400, 401, 403, 503),
                     },
                 }
             },

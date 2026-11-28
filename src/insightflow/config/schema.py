@@ -165,10 +165,32 @@ class RetrievalConfig(_Strict):
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
 
 
+class McpIdentity(_Strict):
+    """SEC2-13: the local principal an MCP client acts as. Set by the operator in config;
+    nothing an assistant sends can change it."""
+
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
+    user_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
+    roles: tuple[str, ...] = ()
+    org_unit_ids: tuple[str, ...] = ()
+    persona: str | None = None
+    locale: str = "en-IN"
+    timezone: str = "UTC"
+
+
+class WarmupConfig(_Strict):
+    """IF-SYS-112-V04: principals whose persona dashboards are pre-computed in idle windows
+    (``insightflow run-job warm-cache``), under the refresh CPU cap."""
+
+    principals: tuple[McpIdentity, ...] = Field(default=(), max_length=500)
+    max_cpu_percent: int = Field(default=25, ge=1, le=100)
+
+
 class CacheConfig(_Strict):
     engine: str = "duckdb"
     path: str = "./.insightflow/cache.duckdb"
     max_mb: int = Field(default=512, ge=0)
+    warmup: WarmupConfig = Field(default_factory=lambda: WarmupConfig())
 
 
 class ChartsConfig(_Strict):
@@ -230,6 +252,9 @@ class PersonasConfig(_Strict):
     #: Per-persona jargon list override (P-05): terms the narrative must not use unless the
     #: question did. Personas not listed keep the built-in list in ``narrative/persona.py``.
     jargon: dict[Persona, list[str]] = Field(default_factory=dict)
+    #: X.4 persona KPI sets (metric ids) for persona dashboards, briefs and warm-up. Personas
+    #: not listed use the metrics whose ``persona_default`` names them.
+    kpi_sets: dict[Persona, list[str]] = Field(default_factory=dict)
 
 
 class CatalogConfig(_Strict):
@@ -262,19 +287,6 @@ class NormalizerConfig(_Strict):
 class SemanticConfig(_Strict):
     #: Semantic model YAML files (ADR-004). Relative to the config file directory.
     paths: tuple[str, ...] = ()
-
-
-class McpIdentity(_Strict):
-    """SEC2-13: the local principal an MCP client acts as. Set by the operator in config;
-    nothing an assistant sends can change it."""
-
-    tenant_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
-    user_id: str = Field(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")
-    roles: tuple[str, ...] = ()
-    org_unit_ids: tuple[str, ...] = ()
-    persona: str | None = None
-    locale: str = "en-IN"
-    timezone: str = "UTC"
 
 
 class McpConfig(_Strict):

@@ -44,9 +44,17 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from insightflow.api.client import InsightFlow
+from insightflow.api.dashboards import TileView
 from insightflow.api.response import AskResponse
 from insightflow.context.personas import resolve_persona
 from insightflow.context.user_context import UserContext
@@ -153,12 +161,21 @@ Delivery = Annotated[FileDelivery | WebhookDelivery | MailDelivery, Field(discri
 class Digest(_S):
     id: str = Field(pattern=ID)
     title: str = Field(min_length=1, max_length=120)
-    kpis: tuple[str, ...] = Field(min_length=1, max_length=12)
+    kpis: tuple[str, ...] = Field(default=(), max_length=12)
+    #: DB-03: render this dashboard's tiles (each recipient's own scope) instead of, or as
+    #: well as, ``kpis``. Recipients who cannot open the dashboard get nothing from it.
+    dashboard: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")
     breakdowns: tuple[Breakdown, ...] = Field(default=(), max_length=6)
     filters: tuple[DigestFilter, ...] = Field(default=(), max_length=8)
     cadence: Cadence
     recipients: tuple[Recipient, ...] = Field(min_length=1, max_length=500)
     delivery: Delivery
+
+    @model_validator(mode="after")
+    def _content(self) -> Digest:
+        if not self.kpis and self.dashboard is None:
+            raise ValueError("a digest needs kpis or a dashboard")
+        return self
 
 
 class DigestFile(_S):
@@ -211,6 +228,11 @@ def lint(client: InsightFlow, digests: Sequence[Digest], governance: UserContext
         for did in [*(b.by for b in d.breakdowns), *(f.dimension for f in d.filters)]:
             if model.model.dimension(did) is None:
                 issues.append(f"{where}: unknown dimension {did!r}")
+        if (
+            d.dashboard is not None
+            and client.store().dashboard(governance.tenant_id, d.dashboard) is None
+        ):
+            issues.append(f"{where}: unknown dashboard {d.dashboard!r}")
         seen: set[tuple[str, str]] = set()
         for r in d.recipients:
             if (r.tenant_id, r.user_id) in seen:
@@ -404,6 +426,7 @@ def render(
     kpis: list[tuple[str, AskResponse]],
     breakdowns: list[tuple[Breakdown, AskResponse]],
     labels: Callable[[str], tuple[str, str | None, str | None]],
+    tiles: Sequence[TileView] = (),
 ) -> Rendered:
     esc = html.escape
     locale = recipient.locale
@@ -454,8 +477,34 @@ def render(
         else:
             body.append(f'<p class="m">{esc(r.answer)}</p>')
         out.sections += 1
+    for t in tiles:  # DB-03: dashboard tiles, already scoped to this recipient
+        body.append(f"<h2>{esc(t.title)}</h2>")
+        rows = [(row[0], row[-1]) for row in (t.data.rows if t.data else ())]
+        if t.kpis and len(rows) <= 1:
+            k = t.kpis[0]
+            unit = k.unit
+            value = display(k.value, unit, k.currency, locale)
+            change = f" ({k.delta_pct:+.1f}% vs previous)" if k.delta_pct is not None else ""
+            badge = "" if t.certified else ' <span class="b">uncertified</span>'
+            body.append(f'<p><span class="n">{esc(value)}</span>{esc(change)}{badge}</p>')
+        elif rows and len(t.data.columns if t.data else ()) >= 2:
+            unit = t.kpis[0].unit if t.kpis else None
+            currency = t.kpis[0].currency if t.kpis else None
+            body.append(_bars(t.title, rows, unit, currency, locale))
+            body.append(
+                "<table>"
+                + "".join(
+                    f'<tr><td>{esc(str(lbl))}</td><td class="n">{esc(display(float(v) if _is_number(v) else v, unit, currency, locale))}</td></tr>'
+                    for lbl, v in rows
+                )
+                + "</table>"
+            )
+        else:
+            body.append(f'<p class="m">{esc(t.answer)}</p>')
+        out.sections += 1
     notes = sorted(
         {lim for _m, r in [*kpis, *((b.metric, r) for b, r in breakdowns)] for lim in r.limitations}
+        | {lim for t in tiles for lim in t.limitations}
     )
     if notes:
         body.append(
@@ -615,7 +664,14 @@ def run(
             resp = client.execute_document(breakdown_document(d, b, p), ctx, now=now)
             if resp.status in ("answered", "partial"):
                 bds.append((b, resp))
-        if not kpis and not bds:  # sees nothing: send nothing, reveal nothing
+        tiles: list[TileView] = []
+        if d.dashboard is not None:
+            try:
+                view = client.dashboard(ctx, d.dashboard, now=now)
+                tiles = [t for t in view.tiles if t.status in ("answered", "partial")]
+            except InsightFlowError:  # not shared with this recipient: nothing from it
+                tiles = []
+        if not kpis and not bds and not tiles:  # sees nothing: send nothing, reveal nothing
             store.record_delivery(
                 r.tenant_id,
                 key,
@@ -629,7 +685,7 @@ def run(
             )
             result.results.append(RecipientResult(r.user_id, "skipped", key))
             continue
-        rendered = render(d, r, p, kpis, bds, labels)
+        rendered = render(d, r, p, kpis, bds, labels, tiles)
         attempts, error, target = 0, None, ""
         for attempt in range(max_attempts):
             attempts += 1
