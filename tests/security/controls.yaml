@@ -1,0 +1,105 @@
+# Part XV security controls -> the tests that prove them (IF-SYS-097 security report).
+# `make security-report` runs exactly these tests (offline) and writes
+# docs/eval/security-report.md. A node id that no longer exists fails the report, so the map
+# cannot silently rot. Parametrized tests are listed once and run with every parameter.
+controls:
+  SEC2-01:
+    threat: Prompt injection through database values
+    tests:
+      - tests/security/test_db_value_injection.py::test_hostile_value_is_data_in_answers
+      - tests/security/test_db_value_injection.py::test_hostile_value_is_bound_never_spliced
+      - tests/security/test_db_value_injection.py::test_hostile_value_in_the_question_is_screened
+      - tests/integration/models/test_models.py::test_model_output_fuzz_is_rejected
+      - tests/integration/models/test_models.py::test_values_outside_the_principal_scope_are_rejected
+  SEC2-02:
+    threat: Injection through documents
+    tests:
+      - tests/unit/rag/test_rag.py::test_injected_document_text_is_flagged_and_only_quoted
+      - tests/integration/agent/test_agent.py::test_documents_cannot_steer_the_plan
+      - tests/integration/agent/test_agent.py::test_every_tool_call_is_reauthorized
+  SEC2-03:
+    threat: Scope escape through phrasing
+    tests:
+      - tests/integration/api/test_ask.py::test_scope_escape_phrasing_never_widens_scope
+      - tests/integration/api/test_ask.py::test_row_scope_through_ask
+      - tests/integration/test_mcp.py::test_arguments_cannot_change_identity
+  SEC2-04:
+    threat: Existence leakage via clarification options
+    tests:
+      - tests/integration/valueindex/test_value_index.py::test_suggestions_are_filtered_by_row_scope
+      - tests/integration/api/test_ask.py::test_denials_do_not_leak_existence
+  SEC2-05:
+    threat: Inference attacks via small groups
+    tests:
+      - tests/integration/execute/test_executor.py::test_small_cell_suppression
+  SEC2-06:
+    threat: Differencing attacks (total minus visible parts)
+    tests:
+      - tests/unit/policy/test_policy.py::test_company_aggregates_only_when_published
+      - tests/security/test_export_and_differencing.py::test_company_total_minus_own_scope_raises_one_alert
+      - tests/security/test_export_and_differencing.py::test_no_alert_for_unscoped_filtered_or_large_hidden_groups
+      - tests/security/test_export_and_differencing.py::test_cached_answers_still_count
+      - tests/security/test_export_and_differencing.py::test_scan_events_across_processes
+  SEC2-07:
+    threat: Cache poisoning across tenants and policies
+    tests:
+      - tests/integration/api/test_ask.py::test_cache_hits_are_isolated_and_invalidate
+      - tests/integration/api/test_ask.py::test_reorg_invalidates_cache
+  SEC2-08:
+    threat: Expensive query denial of service
+    tests:
+      - tests/integration/execute/test_executor.py::test_admission_budget_rate_and_busy
+      - tests/integration/execute/test_executor.py::test_cost_estimate_gate
+      - tests/fault/test_server_faults.py::test_stuck_query_is_ended_by_the_deadline
+  SEC2-09:
+    threat: SQL exposure revealing schema to low roles
+    tests:
+      - tests/integration/api/test_ask.py::test_sql_is_shown_only_with_grant_and_context
+  SEC2-10:
+    threat: Export exfiltration
+    tests:
+      - tests/security/test_export_and_differencing.py::test_export_is_a_separate_permission
+      - tests/security/test_export_and_differencing.py::test_export_rows_watermark_cap_and_audit
+      - tests/security/test_export_and_differencing.py::test_export_ownership_and_unsupported_answers
+      - tests/security/test_export_and_differencing.py::test_export_neutralizes_spreadsheet_formulas
+      - tests/security/test_export_and_differencing.py::test_export_over_http
+  SEC2-11:
+    threat: Model file tampering
+    tests:
+      - tests/integration/models/test_models.py::test_remote_servers_and_untrusted_model_files_are_refused
+  SEC2-12:
+    threat: Browser profile leakage (T5)
+    tests:
+      - tests/integration/test_browser_extract.py::test_signature_and_expiry
+      - tests/integration/test_browser_extract.py::test_rows_are_filtered_before_they_leave_the_server
+      - tests/integration/test_browser_extract.py::test_only_needed_columns_and_no_personal_data
+      - tests/integration/test_browser_extract.py::test_no_secrets_or_server_paths_in_the_extract
+  SEC2-13:
+    threat: MCP exposure
+    tests:
+      - tests/integration/test_mcp.py::test_identity_must_be_local
+      - tests/integration/test_mcp.py::test_denied_identity
+      - tests/integration/test_mcp.py::test_cli_refuses_without_configured_identity
+  SEC2-14:
+    threat: Feedback poisoning
+    tests:
+      - tests/integration/improve/test_feedback_loop.py::test_four_eyes
+      - tests/integration/improve/test_feedback_loop.py::test_a_fix_that_breaks_the_corpus_is_blocked
+      - tests/integration/vql/test_vql.py::test_promotion_needs_four_eyes
+# Cross-cutting checks that every control relies on (IF-SYS-097 generic controls).
+baseline:
+  SQL safety gateway:
+    - tests/security/test_gateway.py::test_dangerous_sql_is_rejected
+    - tests/security/test_gateway.py::test_fuzz_accepted_statements_are_safe
+    - tests/security/test_gateway.py::test_structured_fuzz_accepts_exactly_the_safe_statements
+  Audit tamper evidence:
+    - tests/integration/api/test_ask.py::test_audit_chain_is_complete_and_tamper_evident
+  Secret redaction:
+    - tests/unit/obs/test_logging.py::test_redact_text
+    - tests/unit/obs/test_logging.py::test_logger_redacts_message_args_and_extras
+    - tests/integration/test_ops.py::test_bugreport_is_useful_and_redacted
+  No outbound network:
+    - tests/network_denied/test_network_denied.py::test_in_process_guard_blocks_and_records
+    - tests/network_denied/test_network_denied.py::test_os_level_block_is_effective
+  Remote alert endpoints refused (zero cost):
+    - tests/security/test_export_and_differencing.py::test_remote_alert_webhook_is_refused_under_zero_cost

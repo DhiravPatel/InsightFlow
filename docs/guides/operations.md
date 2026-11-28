@@ -20,7 +20,33 @@ Metrics: `insightflow_ask_total{status,route}`, `insightflow_ask_duration_second
 `insightflow_answer_cache_errors_total`, `insightflow_build_info{version}`. Labels never
 carry tenant, user, question or SQL text.
 
-Suggested alerts, using rules in the host's existing scraper:
+### Alerts (ZC-OPS-04)
+
+InsightFlow raises its own alerts. They are always logged on the `insightflow.alerts` logger
+with `event: "alert"`, and are optionally POSTed to an endpoint you own:
+
+```yaml
+observability:
+  alerts:
+    webhook_url: http://127.0.0.1:9100/insightflow-alerts   # loopback under profile zero_cost
+    secret_env: IF_ALERT_SECRET     # optional; HMAC-SHA256 in X-InsightFlow-Signature
+    min_severity: warning           # info | warning | critical
+    dedupe_seconds: 600
+```
+
+| Kind | Severity | Meaning |
+|---|---|---|
+| `security.differencing` | critical | A principal's answers reveal a group below the minimum size (SEC2-06) |
+| `audit.chain_broken` | critical | `audit-verify` found tampering |
+| `source.unavailable` | warning | A source could not answer (outage, credentials, file gone) |
+| `cache.recovered` | warning | The answer-cache file was unreadable; it was set aside and rebuilt |
+| `drift.regression`, `drift.confident_wrong`, `drift.calibration_drift` | warning | `corpus replay` alerts |
+| `config.reload_failed` | warning | A SIGHUP reload was rejected; the old config stays |
+
+The body is `{"kind", "severity", "summary", "details", "at", "source"}`. Details never hold
+question text, SQL or data values.
+
+Suggested alert rules in the host's existing scraper:
 - `rate(insightflow_source_errors_total[5m]) > 0`: the source is failing.
 - `insightflow_answer_cache_errors_total` increasing: the cache file is unhealthy. Answers
   still work, but check the disk.
@@ -75,6 +101,40 @@ reports whether the credential could write, and how to fix it.
   rises. When the server is back, the next ask reconnects by itself, with no restart.
 - **Stuck or slow query** (locks, a heavy scan): `runtime.max_query_seconds` (default 30)
   ends it at the server, and the ask returns "The query did not finish in time."
+
+## Document index refresh (ZC-OPS-07)
+
+```sh
+insightflow documents refresh ./docs --config insightflow.yaml --user gov --role governance \
+    --max-cpu-percent 25
+```
+
+Unchanged files are skipped by content hash. Before each file the refresh waits until no
+query has run for `retrieval.refresh.idle_after_s`, but never longer than `max_idle_wait_s`
+in total. It then sleeps as needed to stay under `max_cpu_percent` of one core. The waits,
+the throttling and the measured CPU share are printed and audited (`documents.refresh`).
+Schedule it from cron next to `run-job`.
+
+## Exports and differencing (SEC2-10, SEC2-06)
+
+- **Exports need their own grant:** `{roles: [...], can_export: true, max_export_rows: 5000}`
+  in the policy file. Viewing an answer never implies exporting it.
+- **What an export does:** `GET /answers/<request_id>/export?format=csv|json` (browser
+  routes and the sidecar) or `client.export()` re-runs the answer under the policy in force
+  now and caps the rows.
+- **Watermark:** every file carries the user, tenant and export id.
+- **Audit:** each export is audited with the SHA-256 of its data. To trace a leaked file,
+  match its hash or its `insightflow_export` id against the `export` events in the audit
+  log.
+- **Differencing:** publishing a metric as a company aggregate
+  (`visibility: company_aggregate_allowed`) lets scoped users see the company total. If
+  their own total is also visible, the difference reveals everyone else. InsightFlow alerts
+  when that "everyone else" is smaller than `privacy.min_group_size`.
+- **Multi-process deployments:** run
+  `insightflow security differencing --config insightflow.yaml --since <ISO time>` daily;
+  it exits 2 on findings.
+- **Security report:** `make security-report` re-runs the tests behind every Part XV control
+  and writes `docs/eval/security-report.md`.
 
 ## Support bundle (ZC-OPS-08)
 

@@ -123,6 +123,12 @@ class SecurityConfig(_Strict):
     #: Roles allowed to run golden tests and certify metrics they do not own (SM-03).
     #: Empty by default: only a metric's owner may certify it.
     certifier_roles: tuple[str, ...] = ()
+    #: SEC2-06: per-principal differencing heuristics. ``alert`` audits and alerts; ``off``
+    #: disables the monitor. Detection window in seconds.
+    differencing: Literal["alert", "off"] = "alert"
+    differencing_window_s: int = Field(default=86_400, ge=60, le=30 * 86_400)
+    #: SEC2-10: row cap for an export when the granting policy sets none.
+    default_max_export_rows: int = Field(default=10_000, ge=1, le=1_000_000)
 
 
 class LexicalConfig(_Strict):
@@ -139,9 +145,21 @@ class EmbeddingsConfig(_Strict):
     model_sha256: str | None = None
 
 
+class RefreshConfig(_Strict):
+    """ZC-OPS-07: document index refresh runs in idle windows under a CPU cap."""
+
+    #: Share of one core the refresh may use, averaged per file (process CPU / wall time).
+    max_cpu_percent: int = Field(default=25, ge=1, le=100)
+    #: Wait before each file until no query has been admitted for this long (0 = no wait).
+    idle_after_s: float = Field(default=2.0, ge=0, le=3600)
+    #: Give up waiting for an idle window after this long and refresh anyway.
+    max_idle_wait_s: float = Field(default=300, ge=0, le=86_400)
+
+
 class RetrievalConfig(_Strict):
     enabled: bool = True
     index_path: str = "./.insightflow/index"
+    refresh: RefreshConfig = Field(default_factory=RefreshConfig)
     lexical: LexicalConfig = Field(default_factory=LexicalConfig)
     vector: VectorConfig = Field(default_factory=VectorConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
@@ -158,12 +176,25 @@ class ChartsConfig(_Strict):
     renderer_hint: Literal["echarts", "vega_embed", "chartjs", "table"] = "echarts"
 
 
+class AlertsConfig(_Strict):
+    """ZC-OPS-04: alerts are always logged; a host-owned webhook is optional."""
+
+    #: Host-owned endpoint (loopback under the zero-cost profile, ZC-R8). None = log only.
+    webhook_url: str | None = Field(default=None, pattern=r"^https?://")
+    #: Environment variable holding the HMAC-SHA256 secret for X-InsightFlow-Signature.
+    secret_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
+    min_severity: Literal["info", "warning", "critical"] = "warning"
+    dedupe_seconds: float = Field(default=600, ge=0, le=86_400)
+    timeout_s: float = Field(default=5, gt=0, le=60)
+
+
 class ObservabilityConfig(_Strict):
     logs: Literal["json", "text"] = "json"
     metrics_endpoint: bool = False
     metrics_bind: str = "127.0.0.1"
     traces: Literal["file", "console", "none", "otlp"] = "file"
     otlp_endpoint: str | None = None
+    alerts: AlertsConfig = Field(default_factory=AlertsConfig)
 
 
 class FeaturesConfig(_Strict):

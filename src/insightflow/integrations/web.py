@@ -40,7 +40,7 @@ MAX_BODY_BYTES = 16 * 1024
 MAX_QUESTION_CHARS = 2000
 ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 REQUEST_ID_RE = re.compile(r"^[0-9a-f]{32}$")
-_HOW_OR_FEEDBACK = re.compile(r"^/answers/([0-9a-f]{32})/(how|feedback)$")
+_HOW_OR_FEEDBACK = re.compile(r"^/answers/([0-9a-f]{32})/(how|feedback|export)$")
 
 _STATUS = {
     "IF-AUTH": 401,
@@ -59,6 +59,7 @@ _FORBIDDEN = {
     "IF-AUTH-BROWSER",
     "IF-AUTH-GOVERNANCE",
     "IF-AUTH-ORIGIN",
+    "IF-AUTH-EXPORT",
 }
 SECURITY_HEADERS = {
     "cache-control": "no-store",
@@ -111,6 +112,23 @@ def _json(status: int, doc: Any) -> WebResponse:
         status,
         json.dumps(doc, default=str, separators=(",", ":")).encode(),
         {"content-type": "application/json; charset=utf-8", **SECURITY_HEADERS},
+    )
+
+
+def export_response(client: InsightFlow, ctx: UserContext, rid: str, fmt: str) -> WebResponse:
+    """SEC2-10 download: a watermarked attachment, never cached by the browser."""
+    if fmt not in ("csv", "json"):
+        raise RequestError("format must be csv or json")
+    out = client.export(ctx, rid, fmt="csv" if fmt == "csv" else "json")
+    return WebResponse(
+        200,
+        out.body,
+        {
+            "content-type": out.media_type,
+            "content-disposition": f'attachment; filename="{out.filename}"',
+            "x-insightflow-export-id": out.export_id,
+            **SECURITY_HEADERS,
+        },
     )
 
 
@@ -277,4 +295,6 @@ class AskEndpoint:
                 )
                 self.client.record_feedback(ctx, rid, rating, reason=reason, comment=comment)
                 return _json(200, {"recorded": True})
+            if what == "export" and method == "GET":
+                return export_response(self.client, ctx, rid, req.query.get("format", "csv"))
         raise RequestError("not found", code="IF-REQUEST-UNKNOWN")

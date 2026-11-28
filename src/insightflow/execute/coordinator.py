@@ -56,6 +56,16 @@ class Admission:
         self._wait_s = wait_s
         self._lock = threading.Lock()
         self._history: dict[str, deque[float]] = {}
+        #: ZC-OPS-07 idle detection: queries running now, and when one was last admitted.
+        self.in_flight = 0
+        self.last_admitted = float("-inf")
+
+    def idle_for(self, now: float | None = None) -> float:
+        """Seconds since the last admitted query, or 0 while one is running."""
+        with self._lock:
+            if self.in_flight:
+                return 0.0
+            return (now if now is not None else time.monotonic()) - self.last_admitted
 
     @contextmanager
     def slot(self, principal: str) -> Iterator[None]:
@@ -73,9 +83,15 @@ class Admission:
             raise ExecutionError(
                 "the system is busy; try again shortly", code="IF-EXEC-ADMISSION-BUSY"
             )
+        with self._lock:
+            self.in_flight += 1
+            self.last_admitted = time.monotonic()
         try:
             yield
         finally:
+            with self._lock:
+                self.in_flight -= 1
+                self.last_admitted = time.monotonic()
             self._slots.release()
 
 

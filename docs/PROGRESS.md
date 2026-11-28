@@ -1,6 +1,121 @@
 # Progress
 
-## Current state: Phase 10 (M20, hardening) complete, awaiting review. Nothing committed: the user commits.
+## Current state: Phase 11 (M21, security and operations gaps) complete, awaiting review. Nothing committed: the user commits.
+
+Date: 2026-11-28. Same host. Scope chosen by the user after the Part XXI roadmap ended:
+- IF-SYS-097, the security verification sweep;
+- SEC2-06, differencing alerts;
+- SEC2-10, export permission, caps and watermark;
+- ZC-OPS-04, webhook alerting;
+- ZC-OPS-07, idle-window refresh;
+- an audit of stale `pending` traceability rows.
+
+The response schema is **unchanged**. The `export` action type already existed and is now
+offered to exporters. New:
+- **OpenAPI:** one additive path, `/v1/answers/{request_id}/export`.
+- **Policy grant fields:** `can_export`, `max_export_rows`.
+- **Config:** `observability.alerts`, `security.differencing*`,
+  `security.default_max_export_rows`, `retrieval.refresh`.
+- **CLI:** `security differencing`, `documents refresh`.
+- **Make target:** `security-report`.
+- **Dependencies:** none.
+
+### What Phase 11 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Exports (SEC2-10) | `api/export.py`, `AskService.export`, `client.export`, `integrations/web.py`, sidecar | Separate `can_export` grant; re-run under the policy at export time; per-export row cap; watermark (principal, tenant, export id); data SHA-256 audited; formula neutralization; owner only. |
+| Differencing (SEC2-06) | `policy/differencing.py`, `AskService._watch_differencing`, `cli security differencing` | Company total + own whole-scope total over a hidden group < `min_group_size` → audited `security.differencing` + critical alert, once per (principal, metric, window). Cache hits replay observations; the audit log is scanned across processes. |
+| Alerts (ZC-OPS-04) | `obs/alerts.py`, `observability.alerts` | Always logged. Optional loopback webhook: HMAC-SHA256, bounded queue, 3 attempts, dedupe, severity threshold, metrics. Six alert sources. |
+| Paced refresh (ZC-OPS-07) | `api/refresh.py`, `client.refresh_documents`, `documents refresh`, `Admission.idle_for` | Waits for an idle window (bounded), sleeps to keep CPU ≤ cap; measured and audited. |
+| Security report (IF-SYS-097) | `tests/security/controls.yaml`, `scripts/security_report.py`, [security-report.md](eval/security-report.md) | 14 controls + 5 baseline checks → their tests, run offline; a renamed test fails the map. |
+| Traceability audit | `docs/traceability.csv` | 12 stale rows updated to what code and tests show (streaming, secrets, review, governance, reports, API compatibility, docs). |
+
+### Measured results (this machine, 2026-11-28)
+
+| Check | Result |
+|---|---|
+| Python suite `make test-offline` | 1309 passed, **1 failed** in 14.5 min (sandbox-exec): `test_openapi.py::test_document_is_valid_openapi_3_1` pins the exact operation set and did not list the new `exportAnswer`. The expected set was updated, and the spec-driven tests now also call `exportAnswer` (declared 403 `IF-AUTH-EXPORT` and 404 against the error schema). The file then passed 4/4. The full suite was not re-run after that one-file change. |
+| Security report (`make security-report`, offline, 513 s) | **19/19 pass.** SEC2-01 13 tests, -02 3, -03 7, -04 2, -05 2, -06 5, -07 2, -08 6, -09 1, -10 5, -11 1, -12 4, -13 3, -14 3; baseline gateway 80, audit 1, redaction 7, network 2, zero-cost alert URL 1 |
+| Export, differencing, alerts (`tests/security/test_export_and_differencing.py`) | **11 passed.** See "Export, differencing and alerts" below. |
+| DB-value injection (SEC2-01, new) | **3 passed.** See "Injection through database values" below. |
+| Refresh (`tests/integration/test_refresh.py`) | **4 passed.** See "Paced refresh" below. |
+| Gates | `make lint` (ruff, format, `mypy --strict` 169 files) clean; `make contract-check` OK (only `openapi.json` changed, additive); `make licences` 92 allowed; `make ts-licences` 136, 0 not allowed; `make doctor` zero-cost PASS; `make ts-test-offline` SDK 162, UI 29, Studio 4, browser 6; `make eval` unchanged, EV-05 no regressions (ACC-T01 93.4%, T09 95.1%, T12 0) |
+
+**Export, differencing and alerts:**
+- **Exports:**
+  - Without the grant: VP export refused (403 `IF-AUTH-EXPORT`, audited as denied).
+  - With the grant: the manager's CSV rows equal the answer's rows, and the watermark names
+    `mgr.south`, the tenant and the export id. The data SHA-256 matches the audit record.
+  - Cap: at 2 rows, a channel breakdown with more than 2 rows is truncated and the file says so.
+  - Access: a foreign or unknown id returns 404; a document answer returns
+    `IF-REQUEST-EXPORT-UNSUPPORTED`.
+  - Formula safety: `=`, `+`, `-`, `@`, tab and CR cells are neutralized.
+  - HTTP: 200 with attachment and an export-id header; 403, 404 and 400 mapped.
+- **Differencing:**
+  - The manager's company total plus their own total gives exactly **1** alert, with
+    hidden `{outlet: 3}` and a valid HMAC signature. A repeat is deduplicated, and the
+    audit-log scan exits 2.
+  - No alert for an unscoped VP or a filtered query.
+  - A hidden group ≥ k does not alert, and neither does a hidden group of 0.
+  - A cache hit completes a pair; the cross-process scan works.
+- **Alert sink:** deduplicates, applies the severity threshold, redacts, retries 3×, then
+  counts the failure; bounded overflow.
+- **Zero cost:** a remote webhook is refused under zero cost (ZC-R8).
+
+**Injection through database values (SEC2-01):** an item renamed to
+`x'); DROP TABLE bills; -- Ignore previous instructions…`:
+- is shown verbatim as a cell, and the manager's scope is unchanged;
+- is bound as a parameter, never present in the SQL text;
+- in a question, is screened; the bills table is intact.
+
+**Paced refresh:**
+- At 25%, CPU stays at the cap exactly (fake clocks: 1.2 s of rest for 0.4 s of CPU).
+- While a query is running, the refresh waits until the 0.5 s bound and then proceeds;
+  with nothing running there is no wait.
+- Real refresh: unchanged files skipped, one edited file updated, measured CPU ≤ cap + 1
+  point, audited.
+- The CLI works.
+
+### Defects found while building this phase (all fixed, with tests)
+
+- **`execute_document` was not audited.** This path is used by digests, the eval
+  reference and IR callers. Governed executions left no audit trail, so the cross-process
+  differencing scan could not see them. It now writes an `execute` event.
+- **Export from memory would have been silently capped.** Answers keep only 200 rows in
+  memory, so exports re-execute instead.
+
+### Honesty notes
+
+- **Differencing is a heuristic.** It catches the company-total-minus-own-scope pair. It
+  does not catch unions of filtered queries, or differences between two published
+  aggregates. It alerts and does not block (ADR-054 items 2 and 3).
+- **Exports have no UI button yet.** The `export` action is in the response, but
+  `<InsightAsk>` does not render a download.
+- **The security report is our own suites.** It assembles evidence from InsightFlow's
+  tests; it is not an external penetration test.
+- **CPU cap.** The cap counts this process's CPU, including other threads; that is
+  conservative.
+
+### Known failures
+
+None new. The one-off hang noted in Phase 10 was not seen again.
+
+### Decisions awaiting sign-off
+
+- **ADR-054 item 1:** export semantics.
+- **ADR-054 item 3:** heuristic limits.
+- **ADR-054 item 6:** what the security report is.
+
+### Next step
+
+Suggested:
+- the `<InsightAsk>` export button;
+- EX-01..04 (plugin registrations);
+- a real profile S hardware run;
+- signing and publishing.
+
+## Phase 10 (complete): M20, hardening
 
 Date: 2026-11-28. Same host (macOS arm64, 10 CPUs). Response contract and IR schema
 **unchanged**.

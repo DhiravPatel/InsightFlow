@@ -1,0 +1,179 @@
+"""Security verification report (IF-SYS-097; evidence for every SEC2-* control in Part XV).
+
+Reads ``tests/security/controls.yaml`` (control -> tests), checks that every listed test
+exists (a renamed or deleted test fails the report), runs exactly those tests once, and
+writes ``docs/eval/security-report.md`` and ``.json``. Each control is covered when it has at
+least one test and all of its tests pass; skipped tests are shown as skipped, never as passed.
+
+    scripts/run-offline.sh .venv/bin/python scripts/security_report.py   # make security-report
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _node_of(case: ET.Element) -> str:
+    """junit testcase -> ``path::function`` (parameters folded)."""
+    cls = case.get("classname", "")
+    name = case.get("name", "").split("[", 1)[0]
+    parts = cls.split(".")
+    for i in range(len(parts), 0, -1):  # longest prefix that is a file
+        path = Path(*parts[:i]).with_suffix(".py")
+        if (ROOT / path).is_file():
+            rest = parts[i:]
+            return "::".join([path.as_posix(), *rest, name])
+    return f"{cls}::{name}"
+
+
+def run(out: Path | None) -> dict[str, Any]:
+    spec = yaml.safe_load((ROOT / "tests/security/controls.yaml").read_text())
+    groups: dict[str, list[str]] = {k: v["tests"] for k, v in spec["controls"].items()}
+    groups |= {f"baseline: {k}": v for k, v in spec["baseline"].items()}
+    nodes = sorted({t for ts in groups.values() for t in ts})
+    missing = [n for n in nodes if not (ROOT / n.split("::")[0]).is_file()]
+    collected = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *[n for n in nodes if n not in missing]],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    found = {ln.split("[", 1)[0] for ln in collected.stdout.splitlines() if "::" in ln}
+    missing += [n for n in nodes if n not in found and n not in missing]
+    if missing:
+        raise SystemExit("controls.yaml lists tests that do not exist:\n  " + "\n  ".join(missing))
+    with tempfile.TemporaryDirectory() as tmp:
+        junit = Path(tmp) / "junit.xml"
+        t0 = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={junit}", *nodes],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        took = time.monotonic() - t0
+        tree = ET.parse(junit)  # noqa: S314 - our own pytest output
+    per: dict[str, dict[str, int]] = {}
+    for case in tree.iter("testcase"):
+        node = _node_of(case)
+        res = per.setdefault(node, {"passed": 0, "failed": 0, "skipped": 0})
+        if case.find("failure") is not None or case.find("error") is not None:
+            res["failed"] += 1
+        elif case.find("skipped") is not None:
+            res["skipped"] += 1
+        else:
+            res["passed"] += 1
+    controls: dict[str, Any] = {}
+    for key, tests in groups.items():
+        rows = {t: per.get(t, {"passed": 0, "failed": 0, "skipped": 0}) for t in tests}
+        passed = sum(r["passed"] for r in rows.values())
+        failed = sum(r["failed"] for r in rows.values())
+        skipped = sum(r["skipped"] for r in rows.values())
+        status = (
+            "fail"
+            if failed
+            else ("pass" if passed and not skipped else ("partial" if passed else "not run"))
+        )
+        threat = spec["controls"].get(key, {}).get("threat", "")
+        controls[key] = {
+            "threat": threat,
+            "status": status,
+            "passed": passed,
+            "failed": failed,
+            "skipped": skipped,
+            "tests": rows,
+        }
+    report = {
+        "measured_at": time.strftime("%Y-%m-%d"),
+        "host": f"{platform.system()} {platform.machine()}, Python {platform.python_version()}",
+        "network_blocked_at_os_level": os.environ.get("INSIGHTFLOW_OS_NETWORK_BLOCKED") == "1",
+        "seconds": round(took, 1),
+        "pytest_exit": proc.returncode,
+        "controls": controls,
+        "pass": proc.returncode == 0 and all(c["status"] == "pass" for c in controls.values()),
+    }
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render(report))
+        out.with_suffix(".json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    if proc.returncode not in (0, 1):
+        sys.stderr.write(proc.stdout[-4000:] + proc.stderr[-4000:])
+    return report
+
+
+def render(rep: dict[str, Any]) -> str:
+    lines = [
+        "# Security verification report",
+        "",
+        f"Generated by `scripts/security_report.py` (`make security-report`) on {rep['measured_at']} "
+        f"({rep['host']}); outbound network blocked at the OS level: "
+        f"{'yes' if rep['network_blocked_at_os_level'] else 'no'}. {rep['seconds']} s.",
+        "",
+        "Each Part XV control is mapped to the tests that prove it in `tests/security/controls.yaml`; this "
+        "report runs exactly those tests. A control passes only when it has tests and all of them pass; "
+        "skips are reported, never counted as passes. The tests use real stores, servers and processes "
+        "(no mocks of the control under test).",
+        "",
+        "| Control | Threat | Result | Tests passed | Failed | Skipped |",
+        "|---|---|---|---:|---:|---:|",
+    ]
+    for key, c in rep["controls"].items():
+        if key.startswith("baseline: "):
+            continue
+        lines.append(
+            f"| {key} | {c['threat']} | **{c['status']}** | {c['passed']} | {c['failed']} | {c['skipped']} |"
+        )
+    lines += [
+        "",
+        "Baseline checks every control relies on:",
+        "",
+        "| Check | Result | Passed | Failed | Skipped |",
+        "|---|---|---:|---:|---:|",
+    ]
+    for key, c in rep["controls"].items():
+        if key.startswith("baseline: "):
+            lines.append(
+                f"| {key.removeprefix('baseline: ')} | **{c['status']}** | {c['passed']} | {c['failed']} | {c['skipped']} |"
+            )
+    lines += ["", "Per test:", ""]
+    for key, c in rep["controls"].items():
+        lines.append(f"- **{key}**")
+        for t, r in c["tests"].items():
+            mark = (
+                "FAIL"
+                if r["failed"]
+                else ("skipped" if r["skipped"] and not r["passed"] else "pass")
+            )
+            lines.append(
+                f"  - `{t}`: {mark} ({r['passed']} passed, {r['failed']} failed, {r['skipped']} skipped)"
+            )
+    lines += ["", f"Overall: **{'pass' if rep['pass'] else 'FAIL'}**.", ""]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--out", type=Path, default=ROOT / "docs" / "eval" / "security-report.md")
+    args = ap.parse_args(argv)
+    rep = run(args.out)
+    bad = [k for k, c in rep["controls"].items() if c["status"] != "pass"]
+    print(
+        f"{len(rep['controls'])} controls/checks, {len(bad)} not passing: {bad}"
+        if bad
+        else f"all {len(rep['controls'])} controls/checks pass"
+    )
+    return 0 if rep["pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 10 (M20: hardening: PostgreSQL and MySQL connectors, fault injection, release dry run, operations).**
+**Status: Phase 11 (M21: security and operations gaps: exports, differencing alerts, alert webhook, paced index refresh, security report).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -32,7 +32,23 @@ Phase 4 adds:
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
 
-Phase 10 hardens it for production:
+Phase 11 closes the remaining security and operations gaps:
+
+- **Exports** (`client.export`, `GET /answers/<id>/export`) need a separate `can_export`
+  grant. Each export re-runs the answer under the current policy, is row-capped and
+  watermarked with the principal, and is audited with the SHA-256 of its data.
+- **Differencing alerts:** reading a published company total and your own scope's total
+  can reveal a small group of others. InsightFlow audits and alerts on that, including
+  across processes (`insightflow security differencing`).
+- **Alerts** are always logged and optionally sent, signed, to a webhook you own on
+  loopback.
+- **Document refresh** (`insightflow documents refresh`) runs in idle windows under a CPU
+  cap.
+- **Security report** (`make security-report`,
+  [docs/eval/security-report.md](docs/eval/security-report.md)): every Part XV control is
+  mapped to the tests that prove it, and those tests are run offline.
+
+Phase 10 hardened it for production:
 
 - **PostgreSQL and MySQL** connectors (`[postgres]` = pg8000, `[mysql]` = PyMySQL, both
   pure Python and permissively licensed). They are read-only even with a write-capable
@@ -124,6 +140,7 @@ make fault          # fault-injection suite (crash, migration kill, corruption, 
 make compat         # connector compatibility matrix on local PostgreSQL / MySQL servers
 make smoke          # T1-T4 smoke tests against the profile S budget
 make release-dry-run  # dist/release: wheel, sdist, SBOM, licences, attestation, SHA256SUMS
+make security-report  # Part XV controls -> their tests, run offline -> docs/eval/security-report.md
 ```
 
 Operator CLI (see `insightflow --help`):
@@ -142,6 +159,8 @@ insightflow audit-verify --config insightflow.yaml
 insightflow backup      --config insightflow.yaml --dest /backups/catalog.db
 insightflow restore     --config insightflow.yaml --from /backups/catalog.db   # stop hosts first
 insightflow bugreport   --config insightflow.yaml --out bugreport.zip          # redacted, local
+insightflow security differencing --config insightflow.yaml                    # exit 2 on findings
+insightflow documents refresh ./docs --config insightflow.yaml --user gov --role governance
 insightflow documents ingest ./docs/sop --config insightflow.yaml --user gov --role governance \
     --remove-missing                                              # index SOPs / policies / targets
 insightflow documents list --config insightflow.yaml --user gov --role governance

@@ -20,11 +20,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
 from insightflow.api.ask import AskService
+from insightflow.api.export import ExportResult
+from insightflow.api.refresh import IdleThrottle, RefreshResult
 from insightflow.api.response import AskResponse
 from insightflow.audit.log import AuditEvent, AuditLog
 from insightflow.cache.answer_cache import AnswerCache
@@ -46,12 +48,20 @@ from insightflow.config.schema import ConnectorConfig
 from insightflow.context.personas import PersonaResolution, resolve_persona
 from insightflow.context.runtime import Limits, OperationScope
 from insightflow.context.user_context import UserContext, require_context
-from insightflow.errors import AuthError, ConnectorError, RuntimeStateError, SemanticModelError
+from insightflow.errors import (
+    AuthError,
+    ConnectorError,
+    RequestError,
+    RuntimeStateError,
+    SemanticModelError,
+)
 from insightflow.execute.coordinator import Admission
 from insightflow.ir.document import IRDocument, parse_document
 from insightflow.normalize.normalizer import load_lexicon
+from insightflow.obs.alerts import AlertSink
 from insightflow.obs.logging import get_logger, operation
 from insightflow.obs.metrics import Registry
+from insightflow.policy.differencing import DifferencingMonitor
 from insightflow.policy.engine import PolicyDecision, PolicyEngine
 from insightflow.rag.service import DocumentService, SyncReport
 from insightflow.rag.store import DocumentStore
@@ -103,6 +113,7 @@ class InsightFlow:
         self._values: ValueIndex | None = None
         self._vql: VerifiedQueryLibrary | None = None
         self._policy: PolicyEngine | None = None
+        self._admission: Admission | None = None
         #: ZC-OPS-03: process-local metrics; survive reload(). Rendered by the sidecar.
         self.metrics = Registry()
         from insightflow import __version__
@@ -112,6 +123,9 @@ class InsightFlow:
             "insightflow_answer_cache_bytes",
             lambda: [((), float(self._cache.size_bytes()))] if self._cache is not None else [],
         )
+        #: ZC-OPS-04 alert sink and SEC2-06 monitor; rebuilt from config on open/reload.
+        self.alerts: AlertSink | None = None
+        self.differencing: DifferencingMonitor | None = None
         self.metrics.gauge(
             "insightflow_answer_cache_errors_total",
             lambda: [((), float(self._cache.errors))] if self._cache is not None else [],
@@ -178,11 +192,37 @@ class InsightFlow:
         self._vql = VerifiedQueryLibrary(
             self._store, direct_threshold=cfg.vql.direct_threshold, four_eyes=cfg.vql.four_eyes
         )
+        a = cfg.observability.alerts
+        if self.alerts is not None:
+            self.alerts.close()
+        self.alerts = AlertSink(
+            webhook_url=a.webhook_url,
+            secret_env=a.secret_env,
+            min_severity=a.min_severity,
+            dedupe_seconds=a.dedupe_seconds,
+            timeout_s=a.timeout_s,
+            metrics=self.metrics,
+        )
+        self.differencing = (
+            DifferencingMonitor(
+                min_group_size=cfg.privacy.min_group_size,
+                window_s=cfg.security.differencing_window_s,
+            )
+            if cfg.security.differencing == "alert"
+            else None
+        )
         self._cache = None
         if cfg.cache.engine == "duckdb" and cfg.cache.max_mb > 0:
             self._cache = AnswerCache(
                 self._loaded.resolve_path(cfg.cache.path), max_mb=cfg.cache.max_mb
             )
+            if self._cache.recovered_from is not None:
+                self.alerts.emit(
+                    "cache.recovered",
+                    "warning",
+                    "the answer cache was unreadable; it was set aside and recreated",
+                    {"set_aside": self._cache.recovered_from.name},
+                )
         lexicon = load_lexicon(
             [self._loaded.resolve_path(p) for p in cfg.normalizer.pack_dictionaries],
             [self._loaded.resolve_path(p) for p in cfg.normalizer.tenant_dictionaries],
@@ -192,6 +232,7 @@ class InsightFlow:
             cfg.runtime.per_principal_queries_per_minute,
             cfg.runtime.admission_wait_s,
         )
+        self._admission = admission
         store = self._store
         self._docs = None
         if cfg.retrieval.enabled:
@@ -223,6 +264,8 @@ class InsightFlow:
             documents=self._docs,
             models=registry,
             metrics=self.metrics,
+            alerts=self.alerts,
+            differencing=self.differencing,
         )
         latest = store.latest_calibration("*")
         if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active
@@ -250,6 +293,8 @@ class InsightFlow:
             if self._docs is not None:
                 self._docs.store.close()
                 self._docs = None
+            if self.alerts is not None:
+                self.alerts.close()
             self._close_connectors()
             if self._store is not None:
                 self._store.close()
@@ -736,6 +781,25 @@ class InsightFlow:
         assert self._service is not None
         return self._service.how_calculated(ctx, request_id)
 
+    def export(
+        self,
+        ctx: UserContext,
+        request_id: str,
+        *,
+        fmt: Literal["csv", "json"] = "csv",
+        at: datetime | None = None,
+    ) -> ExportResult:
+        """SEC2-10: the rows of one of ``ctx``'s recent answers as a watermarked file.
+
+        Needs a ``can_export`` grant (separate from view), re-runs the answer's IR under the
+        policy in force now, caps rows per export (grant ``max_export_rows`` or
+        ``security.default_max_export_rows``) and audits the export with the data's SHA-256.
+        Unknown and foreign request ids raise ``IF-REQUEST-UNKNOWN`` alike."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        return self._service.export(ctx, request_id, fmt=fmt, at=at)
+
     FEEDBACK_REASONS = frozenset(
         {"wrong_number", "wrong_metric", "wrong_scope", "wrong_period", "unclear", "slow", "other"}
     )
@@ -1113,6 +1177,51 @@ class InsightFlow:
                            "errors": len(rep.errors)})  # fmt: skip
         return rep
 
+    def refresh_documents(
+        self,
+        ctx: UserContext,
+        directory: str | Path,
+        *,
+        remove_missing: bool = False,
+        today: date | None = None,
+        max_cpu_percent: int | None = None,
+        idle_after_s: float | None = None,
+        max_idle_wait_s: float | None = None,
+    ) -> RefreshResult:
+        """ZC-OPS-07: incremental directory sync in idle windows under a CPU cap.
+
+        Defaults come from ``retrieval.refresh``. Unchanged files are skipped by content
+        hash, as with :meth:`ingest_documents`; the pacing statistics are audited."""
+        docs = self._require_docs()
+        ctx = self._ctx(ctx)
+        self._require_governance(ctx)
+        d = Path(directory)
+        if not d.is_dir():
+            raise RequestError(f"{d.name!r} is not a directory")
+        rc = self._loaded.config.retrieval.refresh
+        assert self._admission is not None
+        throttle = IdleThrottle(
+            self._admission,
+            max_cpu_percent=max_cpu_percent or rc.max_cpu_percent,
+            idle_after_s=rc.idle_after_s if idle_after_s is None else idle_after_s,
+            max_idle_wait_s=rc.max_idle_wait_s if max_idle_wait_s is None else max_idle_wait_s,
+        )
+        rep = docs.sync_directory(
+            ctx.tenant_id, d, actor=ctx.user_id, remove_missing=remove_missing, today=today,
+            pace=throttle,
+        )  # fmt: skip
+        throttle.finish()
+        out = RefreshResult(rep, throttle.files, throttle.waited_s, throttle.slept_s,
+                            throttle.cpu_s, throttle.wall_s)  # fmt: skip
+        self._audit_event(ctx, "documents.refresh", "ok" if not rep.errors else "partial",
+                          {"added": rep.count("added"), "updated": rep.count("updated"),
+                           "unchanged": rep.count("unchanged"), "removed": rep.removed,
+                           "errors": len(rep.errors), "files": out.files,
+                           "waited_s": round(out.waited_s, 3), "slept_s": round(out.slept_s, 3),
+                           "cpu_percent": round(out.cpu_percent, 1),
+                           "max_cpu_percent": throttle.max_cpu_percent})  # fmt: skip
+        return out
+
     def documents(self, ctx: UserContext) -> list[dict[str, Any]]:
         """Document versions in the index (governance role)."""
         docs = self._require_docs()
@@ -1167,4 +1276,12 @@ class InsightFlow:
     def verify_audit_chain(self) -> tuple[bool, int | None]:
         self._require_open()
         assert self._audit is not None
-        return self._audit.verify()
+        ok, bad = self._audit.verify()
+        if not ok and self.alerts is not None:  # ZC-OPS-04: tampering is critical
+            self.alerts.emit(
+                "audit.chain_broken",
+                "critical",
+                f"the audit hash chain is broken at event {bad}",
+                {"first_bad_seq": bad},
+            )
+        return ok, bad

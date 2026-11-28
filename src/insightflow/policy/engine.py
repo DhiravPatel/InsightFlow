@@ -67,6 +67,10 @@ class PolicyDecision:
     doc_units: frozenset[str] | None = None
     #: Physical tables readable by constrained text-to-SQL (IX.8.2).
     tables: frozenset[str] = frozenset()
+    #: SEC2-10: export permission (separate from view) and the per-export row cap
+    #: (``None`` = the configured default).
+    can_export: bool = False
+    max_export_rows: int | None = None
 
     @property
     def sees_anything(self) -> bool:
@@ -137,6 +141,13 @@ class PolicyEngine:
             first = exc.errors()[0]
             raise PolicyError(f"{'.'.join(str(x) for x in first['loc'])}: {first['msg']}") from None
 
+    def bound_members(self, dimension: str) -> frozenset[KeyValue]:
+        """Every data key any org unit carries for ``dimension`` (SEC2-06 group sizes)."""
+        out: set[KeyValue] = set()
+        for u in self.policy.org.units:
+            out.update(u.keys.get(dimension, ()))
+        return frozenset(out)
+
     @classmethod
     def deny_all(cls) -> PolicyEngine:
         """No policy configured: nothing is visible (deny by default)."""
@@ -196,6 +207,11 @@ class PolicyEngine:
             "doc_units": None if doc_units is None else sorted(doc_units),
             "tables": sorted(tables),
         }
+        exporters = [g for g in grants if g.can_export]
+        caps = [g.max_export_rows for g in exporters if g.max_export_rows is not None]
+        export_cap = max(caps) if caps and len(caps) == len(exporters) else None
+        if exporters:  # only then, so fingerprints of non-exporting principals are unchanged
+            body["export"] = [True, export_cap]
         fp = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
         return PolicyDecision(
             tenant_id=ctx.tenant_id,
@@ -212,4 +228,6 @@ class PolicyEngine:
             collections=frozenset(collections),
             doc_units=doc_units,
             tables=frozenset(tables),
+            can_export=bool(exporters),
+            max_export_rows=export_cap,
         )

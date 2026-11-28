@@ -75,6 +75,7 @@ ignore = ["S101"]  # assert is fine in tests; src/ uses explicit raises
 # Release and smoke tooling: fixed argv (uv, git, pnpm, our CLI) and loopback URLs only;
 # report prose uses en dashes like the docs.
 "scripts/release_dry_run.py" = ["E501", "S603"]
+"scripts/security_report.py" = ["E501", "S603"]
 "scripts/smoke_topologies.py" = ["E501", "S603", "S310", "RUF001", "RUF002", "RUF003"]
 "src/insightflow/normalize/normalizer.py" = ["RUF001"]  # Devanagari letters are intentional
 # Fixture generators: DDL reads best one table per line; seeded `random` is the point (FX-01).

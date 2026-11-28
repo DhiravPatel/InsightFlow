@@ -82,6 +82,15 @@ def run(
         cal = Calibration.fit([(o.route, o.score, int(o.passed)) for o in outcomes])
         report["refit_version"] = engine.install_calibration(ctx, cal, source="drift replay")
     engine.store().put_replay(ctx.tenant_id, "drift_" + uuid.uuid4().hex[:12], "drift", report)
+    if engine.alerts is not None:  # ZC-OPS-04
+        for a in report["alerts"]:
+            engine.alerts.emit(
+                f"drift.{a['kind']}",
+                "warning",
+                f"drift replay alert: {a['kind']}",
+                {"tenant_id": ctx.tenant_id, **{k: v for k, v in a.items() if k != "kind"}},
+                dedupe_key=f"drift:{ctx.tenant_id}:{a['kind']}:{report['accuracy']}",
+            )
     engine.audit_log().append(
         AuditEvent(
             ctx.tenant_id,

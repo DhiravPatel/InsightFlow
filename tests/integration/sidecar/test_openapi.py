@@ -36,6 +36,7 @@ def test_document_is_valid_openapi_3_1() -> None:
         "suggestions",
         "howCalculated",
         "feedback",
+        "exportAnswer",
     }
 
 
@@ -102,6 +103,9 @@ def test_every_operation_matches_its_declared_responses(spec: Any) -> None:
     rid = ans["request_id"]
     assert s("howCalculated", params={"request_id": rid})[0] == 200
     assert s("feedback", params={"request_id": rid}, body={"rating": "up"})[0] == 200
+    # The kit policy grants no export: a declared 403 with the error schema (SEC2-10).
+    status, err = s("exportAnswer", params={"request_id": rid})
+    assert status == 403 and err["error"]["code"] == "IF-AUTH-EXPORT"
 
 
 def test_error_responses_match_the_error_schema(spec: Any) -> None:
@@ -111,6 +115,7 @@ def test_error_responses_match_the_error_schema(spec: Any) -> None:
     assert s("ask", body={"question": "x" * 70_000})[0] == 413
     assert s("howCalculated", params={"request_id": "0" * 32})[0] == 404
     assert s("feedback", params={"request_id": "0" * 32}, body={"rating": "up"})[0] == 404
+    assert s("exportAnswer", params={"request_id": "0" * 32})[0] == 404
     bad = Spec(s.base, "a.b.c")
     assert bad("ask", body={"question": "x"})[0] == 401
 

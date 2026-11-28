@@ -9,7 +9,7 @@ Metadata per document comes from Markdown front matter or, for PDF/DOCX, a sidec
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -104,11 +104,15 @@ class DocumentService:
         actor: str,
         remove_missing: bool = False,
         today: date | None = None,
+        pace: Callable[[], None] | None = None,
     ) -> SyncReport:
+        """``pace`` is called before each file (ZC-OPS-07 idle-window and CPU throttling)."""
         rep = SyncReport()
         seen: set[str] = set()
         files = sorted(p for p in directory.rglob("*") if p.suffix.lower() in SUPPORTED)
         for p in files:
+            if pace is not None:
+                pace()
             try:
                 r = self.ingest_file(tenant_id, p, actor=actor, today=today)
             except DocumentError as exc:

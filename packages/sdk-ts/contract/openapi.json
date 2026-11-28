@@ -109,7 +109,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -219,7 +219,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -309,7 +309,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -416,7 +416,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -495,7 +495,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -594,7 +594,7 @@
             }
           },
           "403": {
-            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
             "content": {
               "application/json": {
                 "schema": {
@@ -615,6 +615,129 @@
           },
           "413": {
             "description": "Request body too large (IF-REQUEST-TOO-LARGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine is not open (IF-RUNTIME-STATE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/answers/{request_id}/export": {
+      "get": {
+        "operationId": "exportAnswer",
+        "summary": "Watermarked rows of an answer (owner only; needs a can_export grant, re-run under current policy, row-capped, audited; SEC2-10)",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "description": "Echoed back; generated when absent or malformed.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "default": "csv"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The export file (attachment)",
+            "headers": {
+              "X-InsightFlow-Export-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid context token (IF-AUTH-TOKEN-MISSING, IF-AUTH-TOKEN-MALFORMED, IF-AUTH-TOKEN-SIGNATURE, IF-AUTH-TOKEN-EXPIRED, IF-AUTH-TOKEN-AUDIENCE, IF-AUTH-TOKEN-CLAIMS, IF-AUTH-TOKEN-TTL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Admission control (IF-EXEC-ADMISSION-RATE, -BUSY, -BUDGET, -COST).",
             "content": {
               "application/json": {
                 "schema": {

@@ -36,6 +36,10 @@ class Grant(_Strict):
     #: Physical tables readable by constrained text-to-SQL (IX.8.2) or ["*"]; columns of PII
     #: dimensions are never readable there.
     tables: tuple[str, ...] = ()
+    #: SEC2-10: exporting an answer's rows is a separate permission from viewing them.
+    can_export: bool = False
+    #: Row cap per export for this grant (default: security.default_max_export_rows).
+    max_export_rows: int | None = Field(default=None, ge=1, le=1_000_000)
 
 
 class Binding(_Strict):

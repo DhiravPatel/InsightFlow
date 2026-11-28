@@ -1743,3 +1743,81 @@ restart or span sidecar replicas; a persistent answer index is M18/M20 work if n
    passed all 6 tests in 33 s but the process then stayed alive about 10 minutes, with a
    PostgreSQL test server still running. Repeated runs exit in about 33 s. The cause is
    unknown; see PROGRESS "Known failures".
+
+## ADR-054 — Exports, differencing alerts, alert sink, paced refresh, security report (M21)
+
+**Status:** accepted. Items 1, 3 and 6 need sign-off.
+
+1. **Exports are a separate permission, re-run at export time (SEC2-10; needs sign-off).**
+   - **Grant:** a new grant field `can_export` (default false) and `max_export_rows` (per
+     grant; otherwise `security.default_max_export_rows`, default 10 000).
+   - **Re-execution:** `client.export(ctx, request_id)` re-executes the answer's IR under the
+     principal's policy *at export time*, through the same compiler, admission and
+     small-cell suppression. It never serves the in-memory copy, which is capped at 200 rows.
+   - **Truncation:** rows past the cap are truncated, and the file says so.
+   - **Watermark:** every file carries the principal, tenant, export id, time and request id.
+   - **Audit:** the SHA-256 of the data section is audited, so a leaked file can be traced
+     even with its header lines removed.
+   - **Formula safety:** spreadsheet formula prefixes are neutralized.
+   - **Scope:** only the asker can export, and only semantic, verified-query or cached
+     answers. Documents, plans and refusals are not exportable.
+   - **HTTP and contract:** a new `GET /answers/{id}/export` route on the browser endpoint
+     and the sidecar, plus an additive OpenAPI path. The response schema is unchanged: the
+     `export` action type already existed and is now offered only to exporters.
+   - **Not built:** a download button in `<InsightAsk>`.
+2. **Differencing heuristics (SEC2-06).**
+   - **The rule:** a scoped principal who has read a published company aggregate of a
+     metric for a window, and the same metric over their whole scope for the same window,
+     has the value of everything outside the scope.
+   - **When it fires:** when that outside group is smaller than `privacy.min_group_size` for
+     a bound dimension. The monitor then audits `security.differencing` and raises a
+     critical alert, once per (principal, metric, window).
+   - **Coverage:**
+     - **Answer cache:** observations are stored in cache entries and replayed on hits.
+     - **Audit log:** they are written to `ask` and `execute` audit events.
+     - **Every governed execution:** `execute_document` now writes an `execute` audit
+       event.
+     - **Across processes:** `insightflow security differencing` applies the same rule to
+       the audit log.
+   - **Alert, not block:** the spec asks for an alert. Blocking the completing query would
+     need the window before execution, and would make a published aggregate unusable for
+     everyone with a small scope.
+3. **Heuristic limits (needs sign-off).**
+   - **Every metric counts:** additive or not, ratios included, which is the conservative
+     choice.
+   - **Detection gaps:** only whole-scope totals are matched. Unions of filtered queries
+     are not detected, nor differences between two different published aggregates.
+4. **Alert sink (ZC-OPS-04).**
+   - **Logging:** alerts are always logged at WARNING or ERROR with `event="alert"`.
+   - **Webhook (optional):** a host-owned URL, which the existing zero-cost rule ZC-R8
+     restricts to loopback under `profile: zero_cost`. Delivery is signed with HMAC-SHA256
+     when `secret_env` is set, runs on one daemon thread with a bounded queue (overflow is
+     dropped and counted, never blocks), retries 3 times, and is deduplicated per key.
+   - **Sources:**
+     - differencing;
+     - a source outage, or a connector that cannot be created;
+     - answer-cache recovery;
+     - drift-replay alerts;
+     - a failed SIGHUP reload;
+     - a broken audit chain.
+   - **Privacy:** details pass the log redactor and never carry question text, SQL or data
+     values.
+5. **Paced document refresh (ZC-OPS-07).**
+   - **What it is:** `client.refresh_documents` and `insightflow documents refresh` run the
+     same content-hash sync, preceded before each file by an idle-window wait and a CPU cap.
+   - **Idle window:** no query is in flight and none was admitted for `idle_after_s`,
+     bounded by `max_idle_wait_s`, so a busy host still refreshes.
+   - **CPU cap:** sleep so that process CPU over wall time stays at or below
+     `max_cpu_percent` of one core.
+   - **Measured, not estimated:** waits, sleeps and the CPU share are audited.
+   - **Limitation:** the cap is per-process CPU time, so other threads of the same process
+     count against it. That is conservative.
+6. **Security report (IF-SYS-097; needs sign-off).**
+   - **The map:** `tests/security/controls.yaml` maps each Part XV control and five
+     baseline checks to the tests that prove it.
+   - **The run:** `make security-report` runs exactly those tests offline and writes
+     `docs/eval/security-report.md`. A control passes only if it has tests and all pass;
+     skips are reported.
+   - **Drift guard:** a unit test fails when a mapped test is renamed or removed.
+   - **What it is not:** evidence assembled from our own suites, not an external
+     penetration test.

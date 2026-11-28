@@ -19,6 +19,9 @@ from typing import Any
 
 from insightflow.api.conversation import ConversationStore
 from insightflow.api.engines import answer_agentic, answer_rag
+from insightflow.api.export import ExportResult
+from insightflow.api.export import Format as ExportFormat
+from insightflow.api.export import render as render_export
 from insightflow.api.how import describe as how_describe
 from insightflow.api.response import (
     KPI,
@@ -48,7 +51,13 @@ from insightflow.config.loader import LoadedConfig
 from insightflow.context.personas import resolve_persona
 from insightflow.context.runtime import Limits
 from insightflow.context.user_context import UserContext
-from insightflow.errors import AuthError, CompileError, ConnectorError, ExecutionError
+from insightflow.errors import (
+    AuthError,
+    CompileError,
+    ConnectorError,
+    ExecutionError,
+    RequestError,
+)
 from insightflow.evidence import bundle as evidence
 from insightflow.evidence.bundle import CheckResult
 from insightflow.execute.coordinator import (
@@ -71,8 +80,10 @@ from insightflow.narrative.persona import style as persona_style
 from insightflow.narrative.templates import MAX_TABLE_ROWS, compose, describe_filters, window_label
 from insightflow.normalize.dates import TimeContext
 from insightflow.normalize.normalizer import Lexicon, NormalizedQuestion, Normalizer
+from insightflow.obs.alerts import AlertSink
 from insightflow.obs.logging import get_logger
 from insightflow.obs.metrics import Registry
+from insightflow.policy.differencing import DifferencingMonitor, Observation, hidden_counts
 from insightflow.policy.engine import (
     GENERIC_DENIAL,
     PolicyDecision,
@@ -115,6 +126,8 @@ class Plan:
     use_cache: bool = True
     model_info: ModelInfo | None = None
     model_tokens: int = 0
+    #: SEC2-06 observations of this request: {"observations": [[m, window, kind]], "hidden"}.
+    differencing: dict[str, Any] | None = None
 
 
 def _apply_followup(u: Understanding, fu: FollowUp) -> None:
@@ -167,6 +180,8 @@ class AskService:
         documents: DocumentService | None = None,
         models: ModelRegistry | None = None,
         metrics: Registry | None = None,
+        alerts: AlertSink | None = None,
+        differencing: DifferencingMonitor | None = None,
     ) -> None:
         self.config = config
         self.policy = policy
@@ -187,6 +202,8 @@ class AskService:
         self.documents = documents
         self.models = models
         self.metrics = metrics
+        self.alerts = alerts
+        self.differencing = differencing
         self.conversations = ConversationStore()
 
     # -- planning ---------------------------------------------------------------------
@@ -441,9 +458,19 @@ class AskService:
                     "policy_fingerprint": p.decision.fingerprint,
                     "cache": resp.route == "cache",
                     "certified": resp.certified,
+                    **({"differencing": p.differencing} if p.differencing else {}),
                 },
             )
         )
+        meta = self._answers.get(resp.request_id)
+        if (
+            meta is not None
+            and doc is not None
+            and resp.status in ("answered", "partial")
+            and resp.route in ("semantic", "verified_query", "cache")
+            and resp.data is not None
+        ):  # SEC2-10: what an export re-runs, under the policy in force at export time
+            meta["export"] = {"doc": doc, "now": now, "source_id": source_id}
         if self.metrics is not None:
             self.metrics.inc("insightflow_ask_total", status=resp.status, route=resp.route)
             self.metrics.observe(
@@ -475,7 +502,24 @@ class AskService:
             document=doc,
             clarification=None,
         )
-        return self._answer(p, source_id, now)
+        resp = self._answer(p, source_id, now)
+        self.audit.append(  # every governed execution is audited, not only questions
+            AuditEvent(
+                tenant_id=ctx.tenant_id,
+                actor=ctx.user_id,
+                action="execute",
+                outcome=resp.status,
+                request_id=resp.request_id,
+                payload={
+                    "route": resp.route,
+                    "ir_hash": ir_hash(doc),
+                    "queries": list(resp.provenance.query_ids),
+                    "policy_fingerprint": p.decision.fingerprint,
+                    **({"differencing": p.differencing} if p.differencing else {}),
+                },
+            )
+        )
+        return resp
 
     def ask_stream(
         self,
@@ -666,6 +710,16 @@ class AskService:
             except (ExecutionError, ConnectorError) as exc:  # incl. source gone at first use
                 if self.metrics is not None:
                     self.metrics.inc("insightflow_source_errors_total", code=exc.code)
+                if self.alerts is not None and (
+                    exc.code == "IF-SOURCE-UNAVAILABLE" or exc.code.startswith("IF-CONN")
+                ):
+                    self.alerts.emit(
+                        "source.unavailable",
+                        "warning",
+                        f"data source {source_id!r} could not answer ({exc.code})",
+                        {"source_id": source_id, "code": exc.code},
+                        dedupe_key=f"source:{source_id}:{exc.code}",
+                    )
                 msg = (
                     exc.detail
                     if exc.code.startswith("IF-EXEC-ADMISSION")
@@ -859,7 +913,10 @@ class AskService:
         key = self._cache_key(p, doc, opts, source_id) if p.use_cache else None
         if key is not None and self.cache is not None:
             hit = self.cache.get(key, p.ctx.tenant_id)
+            replay = hit.pop("_differencing", None) if hit is not None else None
             cached = self._from_cache(p, key, hit) if hit is not None else None
+            if cached is not None and replay:
+                self._observe_differencing(p, replay)
             if cached is None and hit is not None:  # an older contract or a damaged entry
                 self.cache.discard(key)
             if cached is not None:
@@ -882,6 +939,7 @@ class AskService:
             on_query=lambda nid: p.emit("query_started", {"node": nid}),
         )
         p.timings["execute_ms"] = _ms(t0)
+        self._watch_differencing(p, doc, result)
         checks = self._verify(p, doc, result, executor, opts, source_id, now)
         p.timings["verify_ms"] = _ms(t0)
         resp = self._compose(p, doc, route, result, source_id, fallbacks, notice, key, checks)
@@ -891,8 +949,176 @@ class AskService:
             entry["_question_assumptions"] = (
                 list(p.understanding.assumptions) if p.understanding else []
             )
+            if p.differencing:
+                entry["_differencing"] = p.differencing["observations"]
             self.cache.put(key, p.ctx.tenant_id, entry)
         return resp
+
+    # -- SEC2-06 differencing -----------------------------------------------------------
+
+    def _watch_differencing(self, p: Plan, doc: IRDocument, result: ExecutionResult) -> None:
+        """Record which (metric, window) pairs this request read at company scope and over
+        the principal's whole scope; a completed pair over a small hidden group alerts."""
+        if self.differencing is None or p.decision.unscoped:
+            return
+        obs: list[list[str]] = []
+        for nid, node in doc.nodes.items():
+            res = result.nodes.get(nid)
+            if not isinstance(node, MetricQuery) or not isinstance(res, TabularResult):
+                continue
+            if node.scope == "company":
+                kind = "company"
+            elif not any(f.field.kind == "dimension" for f in node.filters):
+                kind = "scope"  # the whole visible scope (breakdowns still sum to it)
+            else:
+                continue
+            window = next(
+                (
+                    a.removeprefix("time window: ")
+                    for a in res.compiled.assumptions
+                    if a.startswith("time window: ")
+                ),
+                "all available history",
+            )
+            obs += [[m, window, kind] for m in node.metrics]
+        if obs:
+            self._observe_differencing(p, obs)
+
+    def _observe_differencing(self, p: Plan, obs: list[list[str]]) -> None:
+        if self.differencing is None or p.decision.unscoped:
+            return
+        hidden = hidden_counts(
+            [(f.dimension, f.values) for f in p.decision.row_filters], self.policy.bound_members
+        )
+        p.differencing = {"observations": obs, "hidden": hidden}
+        findings = self.differencing.observe(
+            p.ctx.tenant_id,
+            p.ctx.user_id,
+            (Observation(m, w, k) for m, w, k in obs),
+            hidden,
+        )
+        for f in findings:
+            details = {
+                "tenant_id": f.tenant_id,
+                "user_id": f.user_id,
+                "metric": f.metric,
+                "window": f.window,
+                "hidden": dict(f.hidden),
+                "min_group_size": f.min_group_size,
+                "request_id": p.request_id,
+            }
+            self.audit.append(
+                AuditEvent(
+                    tenant_id=f.tenant_id,
+                    actor=f.user_id,
+                    action="security.differencing",
+                    outcome="alert",
+                    request_id=p.request_id,
+                    payload=details,
+                )
+            )
+            if self.metrics is not None:
+                self.metrics.inc("insightflow_security_findings_total", kind="differencing")
+            if self.alerts is not None:
+                self.alerts.emit(
+                    "security.differencing",
+                    "critical",
+                    f.summary(),
+                    details,
+                    dedupe_key=f"diff:{f.tenant_id}:{f.user_id}:{f.metric}:{f.window}",
+                )
+
+    # -- SEC2-10 export ------------------------------------------------------------------
+
+    def export(
+        self,
+        ctx: UserContext,
+        request_id: str,
+        *,
+        fmt: ExportFormat = "csv",
+        at: datetime | None = None,
+    ) -> ExportResult:
+        """Rows of one of ``ctx``'s recent answers, re-run under the policy in force now."""
+        meta = self.answer_meta(ctx, request_id)
+        if meta is None:
+            raise RequestError("unknown request_id", code="IF-REQUEST-UNKNOWN")
+        spec = meta.get("export")
+        if spec is None:
+            raise RequestError(
+                "this answer has no exportable rows (documents, plans, refusals)",
+                code="IF-REQUEST-EXPORT-UNSUPPORTED",
+            )
+        at = at or datetime.now(UTC)
+        p = self.plan("export", ctx, spec["now"])
+        export_id = uuid.uuid4().hex
+
+        def audit(outcome: str, **extra: Any) -> None:
+            self.audit.append(
+                AuditEvent(
+                    tenant_id=ctx.tenant_id,
+                    actor=ctx.user_id,
+                    action="export",
+                    outcome=outcome,
+                    request_id=request_id,
+                    payload={"export_id": export_id, "format": fmt, **extra},
+                )
+            )
+            if self.metrics is not None:
+                self.metrics.inc("insightflow_exports_total", outcome=outcome)
+
+        if not p.decision.can_export:
+            audit("denied")
+            raise AuthError("exporting this data is not permitted for you", code="IF-AUTH-EXPORT")
+        cap = p.decision.max_export_rows or self.config.config.security.default_max_export_rows
+        doc: IRDocument = spec["doc"]
+        rt = self.config.config.runtime
+        executor = Executor(
+            self.connector_for(spec["source_id"]),
+            self.admission,
+            limits=Limits(max_rows=cap + 1, timeout_s=rt.max_query_seconds),
+            max_queries_per_request=rt.max_queries_per_request,
+            max_rows_scanned_estimate=rt.max_rows_scanned_estimate,
+            min_group_size=self.config.config.privacy.min_group_size,
+            catalog=self.catalog_for(ctx, spec["source_id"]),
+        )
+        opts = replace(self._opts(p, spec["source_id"], spec["now"]), max_rows=cap + 1)
+        result = executor.run(doc, p.model, p.decision, opts)
+        root_node = doc.nodes[doc.root]
+        first = doc.nodes[root_node.base] if isinstance(root_node, Compare) else root_node
+        c = compose(result, doc.root, p.model, ctx.locale, getattr(first, "filters", ()))
+        rows = c.rows[:cap]
+        truncated = len(c.rows) > cap or any(
+            isinstance(r, TabularResult) and r.truncated for r in result.nodes.values()
+        )
+        watermark = {
+            "insightflow_export": export_id,
+            "exported_by": ctx.user_id,
+            "tenant": ctx.tenant_id,
+            "exported_at": at.isoformat(),
+            "request_id": request_id,
+            "rows": len(rows),
+            "truncated": truncated,
+            "row_cap": cap,
+        }
+        body, digest = render_export(fmt, c.columns, rows, watermark)
+        audit(
+            "exported",
+            rows=len(rows),
+            truncated=truncated,
+            row_cap=cap,
+            data_sha256=digest,
+            ir_hash=ir_hash(doc),
+            queries=[q.fingerprint for q in result.queries],
+        )
+        return ExportResult(
+            export_id=export_id,
+            media_type="text/csv; charset=utf-8" if fmt == "csv" else "application/json",
+            filename=f"insightflow-{request_id[:8]}-{export_id[:8]}.{fmt}",
+            body=body,
+            rows=len(rows),
+            truncated=truncated,
+            data_sha256=digest,
+        )
 
     def _from_cache(self, p: Plan, key: str, hit: dict[str, Any]) -> AskResponse | None:
         """Rebuild a cached response for this request; ``None`` if the entry is unusable."""
@@ -1102,6 +1328,8 @@ class AskService:
                 and not d.pii
             ):
                 actions.append(Action(type="drill", label=f"by {d.label or d.id}", dimension=d.id))
+        if p.decision.can_export:
+            actions.append(Action(type="export", label="Export data"))
         follow = []
         lead = next(iter(metric_versions), None)
         if lead and not used_dims:

@@ -474,6 +474,29 @@ def _cmd_documents_ingest(args: argparse.Namespace) -> int:
     return EXIT_FAIL if rep.errors else EXIT_OK
 
 
+def _cmd_documents_refresh(args: argparse.Namespace) -> int:
+    """ZC-OPS-07: the same incremental sync, in idle windows and under a CPU cap."""
+    with _client(args) as client:
+        out = client.refresh_documents(
+            _cli_ctx(args),
+            args.path,
+            remove_missing=args.remove_missing,
+            max_cpu_percent=args.max_cpu_percent,
+            idle_after_s=args.idle_after,
+        )
+    rep = out.report
+    for e in rep.errors:
+        print(f"  error     {e}")
+    print(
+        f"{rep.count('added')} added, {rep.count('updated')} updated, "
+        f"{rep.count('unchanged')} unchanged, {len(rep.removed)} removed, "
+        f"{len(rep.errors)} errors; "
+        f"{out.files} files, waited {out.waited_s:.1f} s for idle, throttled {out.slept_s:.1f} s, "
+        f"CPU {out.cpu_percent:.0f}% of one core"
+    )
+    return EXIT_FAIL if rep.errors else EXIT_OK
+
+
 def _cmd_documents_list(args: argparse.Namespace) -> int:
     with _client(args) as client:
         rows = client.documents(_cli_ctx(args))
@@ -492,6 +515,36 @@ def _cmd_calibration_install(args: argparse.Namespace) -> int:
         version = client.install_calibration(_cli_ctx(args), cal, source=args.source_note)
     print(f"installed calibration {version} (support {cal.support}, ECE {cal.ece_by_route})")
     return EXIT_OK
+
+
+def _cmd_security_differencing(args: argparse.Namespace) -> int:
+    """SEC2-06 across processes: replay the audit log's ask observations (exit 2 on findings)."""
+    import json
+
+    from insightflow.policy.differencing import scan_events
+
+    with _client(args) as client:
+        cfg = client.config.config
+        rows = client.store().query(
+            "SELECT tenant_id, actor, at, payload_json FROM audit_events "
+            "WHERE action IN ('ask', 'execute') AND at >= ? ORDER BY seq",
+            (args.since or "",),
+        )
+        events = [{"tenant_id": t, "actor": a, "payload": json.loads(p)} for t, a, _at, p in rows]
+        findings = scan_events(events, min_group_size=cfg.privacy.min_group_size)
+        for f in findings:
+            print(f"{f.tenant_id}/{f.user_id}: {f.summary()} [{f.window}]")
+            if client.alerts is not None:
+                client.alerts.emit(
+                    "security.differencing",
+                    "critical",
+                    f.summary(),
+                    {"tenant_id": f.tenant_id, "user_id": f.user_id, "metric": f.metric,
+                     "window": f.window, "hidden": dict(f.hidden), "source": "audit scan"},
+                    dedupe_key=f"diff:{f.tenant_id}:{f.user_id}:{f.metric}:{f.window}",
+                )  # fmt: skip
+    print(f"{len(events)} audited queries scanned, {len(findings)} differencing finding(s)")
+    return 2 if findings else EXIT_OK
 
 
 def _cmd_audit_verify(args: argparse.Namespace) -> int:
@@ -1105,6 +1158,13 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p.add_argument("--file", help="YAML with a verified_queries list (default: vql.paths)")
     p.set_defaults(func=_cmd_load_vql)
 
+    sec = sub.add_parser("security", help="security checks over the audit log (SEC2-06)")
+    secs = sec.add_subparsers(dest="security_command", required=True)
+    p = secs.add_parser("differencing", help="differencing heuristics; exit 2 on findings")
+    p.add_argument("--config", required=True)
+    p.add_argument("--since", help="ISO time; only asks audited at or after it")
+    p.set_defaults(func=_cmd_security_differencing)
+
     p = sub.add_parser("audit-verify", help="verify the audit log hash chain")
     p.add_argument("--config", required=True)
     p.set_defaults(func=_cmd_audit_verify)
@@ -1145,6 +1205,15 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     )
     p.add_argument("--collection", help="collection for a single file without front matter")
     p.set_defaults(func=_cmd_documents_ingest)
+    p = docss.add_parser(
+        "refresh", help="incremental directory sync in idle windows under a CPU cap (ZC-OPS-07)"
+    )
+    common(p)
+    p.add_argument("path")
+    p.add_argument("--remove-missing", action="store_true")
+    p.add_argument("--max-cpu-percent", type=int, help="default: retrieval.refresh")
+    p.add_argument("--idle-after", type=float, help="seconds without queries before each file")
+    p.set_defaults(func=_cmd_documents_refresh)
     p = docss.add_parser("list", help="list document versions (governance)")
     common(p)
     p.set_defaults(func=_cmd_documents_list)

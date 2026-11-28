@@ -41,6 +41,7 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M18 | complete except Studio | Adoption path run end to end and timed on Python (T1), Node and PHP (T2) host apps (docs/eval/adoption-path.md); adapter matrix 100/100 on 5 hosts; T1 = T2 from Python, TS and PHP clients; OpenAPI 3.1 valid and response-checked; MCP stdio; digests per-recipient | Studio (M19, ADR-050); digest PDF/PNG; third-party OpenAPI codegen run |
 | M19 | complete (Studio included) | Feedback-to-fix loop with sandbox regression guard and four-eyes; drift + calibration alerts; schema-change quarantine; Studio (Playwright + axe 0 violations); browser profile parity 18/18 in DuckDB-WASM, refusals for tampered/expired/oversize extracts | Extracts are typed CSV, not Parquet (ADR-051); no in-browser question understanding |
 | M20 | complete; four items need sign-off (ADR-052/053) | Fault-injection suite: 12 local + 8 server tests, no acknowledged write lost to SIGKILL; release dry run offline with byte-identical rebuilds, CycloneDX SBOM (254 components), both licence gates, attestation, SHA256SUMS; T1–T4 within the profile S budget (peak RSS 70–81 MB, warm p95 ≤ 0.18 s) on the dev Mac; PostgreSQL 14/18 and MySQL 9.5 at 819/819 golden tests | Real profile S hardware run; ZC-OPS-04 webhook alerts; ZC-OPS-07 idle-window refresh; SEC2-06/-10; vulnerability scanning; signing and publishing |
+| M21 | complete; three items need sign-off (ADR-054) | Security report: 14/14 Part XV controls + 5 baseline checks pass offline (docs/eval/security-report.md); exports need a separate grant, re-run under current policy, capped, watermarked, audited; differencing alerts (live, cache-hit replay, audit-log scan); alert sink with signed loopback webhook; idle-window CPU-capped document refresh measured under the cap | Export button in `<InsightAsk>`; blocking (not just alerting) on differencing; EX-01..04 plugin registrations |
 
 
 ---
@@ -163,6 +164,10 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 ### M20 — Hardening *(V-7, V-9, V-10)*
 - **IDs:** v1 §10 release gates, VIII.8, IF-SYS-081, -082, -087…089, -097, ZC-05, ZC-07, ZC-OPS-*, SEC2-*, plus PostgreSQL and MySQL connectors (IF-SYS-011, -012) with the compatibility matrix.
 - **Exit:** fault-injection (crash, cancel, outage, store corruption, interrupted migration) suite passes; SBOM + licence report + attestation attached to a release dry-run; Topologies T1–T4 smoke tests pass on host profile S.
+
+### M21 — Security and operations gaps *(after the Part XXI roadmap; chosen by the user)*
+- **IDs:** IF-SYS-097, SEC2-06, SEC2-10, ZC-OPS-04, ZC-OPS-07, plus a traceability audit of stale `pending` rows.
+- **Exit:** a generated security report covering every Part XV control passes offline; exports and differencing tested end to end; alerts delivered to a loopback webhook with signatures; refresh measured under its CPU cap.
 
 ---
 

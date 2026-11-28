@@ -5,7 +5,7 @@ PY      := .venv/bin/python
 
 .PHONY: install lint types test test-offline eval eval-baseline licences doctor check \
 	ts-install ts-build ts-test ts-test-offline ts-licences contract contract-check php-test adoption \
-	release-dry-run fault compat smoke
+	release-dry-run fault compat smoke security-report
 
 ## install: sync every extra except llama-cpp-python (sdist that needs a C++ toolchain; ADR-009)
 install:
@@ -100,6 +100,10 @@ compat:
 ## smoke: T1-T4 topology smoke tests against the profile S budget, write docs/eval/smoke-profile-s.md
 smoke:
 	scripts/run-offline.sh $(PY) scripts/smoke_topologies.py
+
+## security-report: run the Part XV control tests offline, write docs/eval/security-report.md
+security-report:
+	scripts/run-offline.sh $(PY) scripts/security_report.py
 
 ## release-dry-run: reproducible wheel+sdist, SBOM, licence reports, attestation, SHA256SUMS
 release-dry-run:

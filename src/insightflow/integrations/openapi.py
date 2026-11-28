@@ -51,7 +51,8 @@ def _errors(*statuses: int) -> dict[str, Any]:
         400: "Invalid request (IF-REQUEST-INVALID, IF-CONVERSATION-ID).",
         401: f"Missing or invalid context token ({_ERROR_CODES}).",
         403: "Valid identity that is not allowed (IF-AUTH-DENIED, IF-AUTH-EXPIRED, "
-        "IF-AUTH-BROWSER: requests carrying an Origin header are refused).",
+        "IF-AUTH-EXPORT: no export grant, IF-AUTH-BROWSER: requests carrying an Origin "
+        "header are refused).",
         404: "Unknown, expired or another principal's request id (IF-REQUEST-UNKNOWN).",
         413: "Request body too large (IF-REQUEST-TOO-LARGE).",
         429: "Admission control (IF-EXEC-ADMISSION-RATE, -BUSY, -BUDGET, -COST).",
@@ -316,6 +317,35 @@ def document(server_url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
                     "responses": {
                         "200": _ok("FeedbackRecorded", "Recorded"),
                         **_errors(400, 401, 403, 404, 413, 503),
+                    },
+                }
+            },
+            "/v1/answers/{request_id}/export": {
+                "get": {
+                    "operationId": "exportAnswer",
+                    "summary": (
+                        "Watermarked rows of an answer (owner only; needs a can_export grant, "
+                        "re-run under current policy, row-capped, audited; SEC2-10)"
+                    ),
+                    "parameters": [
+                        rid,
+                        correlation,
+                        {
+                            "name": "format",
+                            "in": "query",
+                            "schema": {"type": "string", "enum": ["csv", "json"], "default": "csv"},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "The export file (attachment)",
+                            "headers": {"X-InsightFlow-Export-Id": {"schema": {"type": "string"}}},
+                            "content": {
+                                "text/csv": {"schema": {"type": "string"}},
+                                "application/json": {"schema": {"type": "object"}},
+                            },
+                        },
+                        **_errors(400, 401, 403, 404, 429, 503),
                     },
                 }
             },

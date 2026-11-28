@@ -19,6 +19,7 @@ Routes (all JSON, ``/v1`` prefix)::
     GET  /v1/suggestions?prefix=&limit=     UI-01 suggestions
     GET  /v1/answers/{request_id}/how       UI-01 "how calculated"
     POST /v1/answers/{request_id}/feedback  {"rating": "up"|"down", "reason"?, "comment"?}
+    GET  /v1/answers/{request_id}/export    ?format=csv|json; needs a ``can_export`` grant
     GET  /v1/metrics                        Prometheus text (only with
                                             ``observability.metrics_endpoint: true``)
 
@@ -288,6 +289,19 @@ def create_app(
         )
         return JSONResponse({"recorded": True})
 
+    async def export(request: Request, ctx: UserContext) -> Response:
+        from insightflow.integrations.web import export_response
+
+        out = await run_in_threadpool(
+            export_response,
+            client,
+            ctx,
+            request_id_of(request),
+            request.query_params.get("format", "csv"),
+        )
+        assert isinstance(out.body, bytes)
+        return Response(out.body, status_code=out.status, headers=out.headers)
+
     async def metrics(request: Request) -> Response:
         if "origin" in request.headers:  # scrapers are backends, never browsers
             return error("IF-AUTH-BROWSER", "browser requests are not accepted", 403)
@@ -305,6 +319,7 @@ def create_app(
         Route("/v1/suggestions", guarded(suggestions), methods=["GET"]),
         Route("/v1/answers/{request_id}/how", guarded(how), methods=["GET"]),
         Route("/v1/answers/{request_id}/feedback", guarded(feedback), methods=["POST"]),
+        Route("/v1/answers/{request_id}/export", guarded(export), methods=["GET"]),
     ]
     if client.config.config.observability.metrics_endpoint:
         routes.append(Route("/v1/metrics", metrics, methods=["GET"]))
@@ -327,13 +342,18 @@ def install_sighup(client: InsightFlow) -> bool:
             client.reload_secrets()
             log.info("sidecar.reloaded", extra={"event": "sidecar.reloaded"})
         except Exception as exc:  # keep serving on the old config
+            code = getattr(exc, "code", type(exc).__name__)
             log.warning(
                 "sidecar.reload_failed",
-                extra={
-                    "event": "sidecar.reload_failed",
-                    "error_code": getattr(exc, "code", type(exc).__name__),
-                },
+                extra={"event": "sidecar.reload_failed", "error_code": code},
             )
+            if client.alerts is not None:
+                client.alerts.emit(
+                    "config.reload_failed",
+                    "warning",
+                    "SIGHUP reload failed; the previous config stays active",
+                    {"code": code},
+                )
 
     signal.signal(signal.SIGHUP, lambda _sig, _frame: threading.Thread(target=reload).start())
     return True

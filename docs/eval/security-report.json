@@ -1,0 +1,436 @@
+{
+  "controls": {
+    "SEC2-01": {
+      "failed": 0,
+      "passed": 13,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/models/test_models.py::test_model_output_fuzz_is_rejected": {
+          "failed": 0,
+          "passed": 9,
+          "skipped": 0
+        },
+        "tests/integration/models/test_models.py::test_values_outside_the_principal_scope_are_rejected": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_db_value_injection.py::test_hostile_value_in_the_question_is_screened": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_db_value_injection.py::test_hostile_value_is_bound_never_spliced": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_db_value_injection.py::test_hostile_value_is_data_in_answers": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Prompt injection through database values"
+    },
+    "SEC2-02": {
+      "failed": 0,
+      "passed": 3,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/agent/test_agent.py::test_documents_cannot_steer_the_plan": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/agent/test_agent.py::test_every_tool_call_is_reauthorized": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/unit/rag/test_rag.py::test_injected_document_text_is_flagged_and_only_quoted": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Injection through documents"
+    },
+    "SEC2-03": {
+      "failed": 0,
+      "passed": 7,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/api/test_ask.py::test_row_scope_through_ask": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/api/test_ask.py::test_scope_escape_phrasing_never_widens_scope": {
+          "failed": 0,
+          "passed": 5,
+          "skipped": 0
+        },
+        "tests/integration/test_mcp.py::test_arguments_cannot_change_identity": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Scope escape through phrasing"
+    },
+    "SEC2-04": {
+      "failed": 0,
+      "passed": 2,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/api/test_ask.py::test_denials_do_not_leak_existence": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/valueindex/test_value_index.py::test_suggestions_are_filtered_by_row_scope": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Existence leakage via clarification options"
+    },
+    "SEC2-05": {
+      "failed": 0,
+      "passed": 2,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/execute/test_executor.py::test_small_cell_suppression": {
+          "failed": 0,
+          "passed": 2,
+          "skipped": 0
+        }
+      },
+      "threat": "Inference attacks via small groups"
+    },
+    "SEC2-06": {
+      "failed": 0,
+      "passed": 5,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/security/test_export_and_differencing.py::test_cached_answers_still_count": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_company_total_minus_own_scope_raises_one_alert": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_no_alert_for_unscoped_filtered_or_large_hidden_groups": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_scan_events_across_processes": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/unit/policy/test_policy.py::test_company_aggregates_only_when_published": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Differencing attacks (total minus visible parts)"
+    },
+    "SEC2-07": {
+      "failed": 0,
+      "passed": 2,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/api/test_ask.py::test_cache_hits_are_isolated_and_invalidate": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/api/test_ask.py::test_reorg_invalidates_cache": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Cache poisoning across tenants and policies"
+    },
+    "SEC2-08": {
+      "failed": 0,
+      "passed": 6,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/fault/test_server_faults.py::test_stuck_query_is_ended_by_the_deadline": {
+          "failed": 0,
+          "passed": 2,
+          "skipped": 0
+        },
+        "tests/integration/execute/test_executor.py::test_admission_budget_rate_and_busy": {
+          "failed": 0,
+          "passed": 2,
+          "skipped": 0
+        },
+        "tests/integration/execute/test_executor.py::test_cost_estimate_gate": {
+          "failed": 0,
+          "passed": 2,
+          "skipped": 0
+        }
+      },
+      "threat": "Expensive query denial of service"
+    },
+    "SEC2-09": {
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/api/test_ask.py::test_sql_is_shown_only_with_grant_and_context": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "SQL exposure revealing schema to low roles"
+    },
+    "SEC2-10": {
+      "failed": 0,
+      "passed": 5,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/security/test_export_and_differencing.py::test_export_is_a_separate_permission": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_export_neutralizes_spreadsheet_formulas": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_export_over_http": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_export_ownership_and_unsupported_answers": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_export_and_differencing.py::test_export_rows_watermark_cap_and_audit": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Export exfiltration"
+    },
+    "SEC2-11": {
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/models/test_models.py::test_remote_servers_and_untrusted_model_files_are_refused": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Model file tampering"
+    },
+    "SEC2-12": {
+      "failed": 0,
+      "passed": 4,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/test_browser_extract.py::test_no_secrets_or_server_paths_in_the_extract": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/test_browser_extract.py::test_only_needed_columns_and_no_personal_data": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/test_browser_extract.py::test_rows_are_filtered_before_they_leave_the_server": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/test_browser_extract.py::test_signature_and_expiry": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Browser profile leakage (T5)"
+    },
+    "SEC2-13": {
+      "failed": 0,
+      "passed": 3,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/test_mcp.py::test_cli_refuses_without_configured_identity": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/test_mcp.py::test_denied_identity": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/test_mcp.py::test_identity_must_be_local": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "MCP exposure"
+    },
+    "SEC2-14": {
+      "failed": 0,
+      "passed": 3,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/improve/test_feedback_loop.py::test_a_fix_that_breaks_the_corpus_is_blocked": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/improve/test_feedback_loop.py::test_four_eyes": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/integration/vql/test_vql.py::test_promotion_needs_four_eyes": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": "Feedback poisoning"
+    },
+    "baseline: Audit tamper evidence": {
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/api/test_ask.py::test_audit_chain_is_complete_and_tamper_evident": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": ""
+    },
+    "baseline: No outbound network": {
+      "failed": 0,
+      "passed": 2,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/network_denied/test_network_denied.py::test_in_process_guard_blocks_and_records": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/network_denied/test_network_denied.py::test_os_level_block_is_effective": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": ""
+    },
+    "baseline: Remote alert endpoints refused (zero cost)": {
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/security/test_export_and_differencing.py::test_remote_alert_webhook_is_refused_under_zero_cost": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": ""
+    },
+    "baseline: SQL safety gateway": {
+      "failed": 0,
+      "passed": 80,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/security/test_gateway.py::test_dangerous_sql_is_rejected": {
+          "failed": 0,
+          "passed": 78,
+          "skipped": 0
+        },
+        "tests/security/test_gateway.py::test_fuzz_accepted_statements_are_safe": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/security/test_gateway.py::test_structured_fuzz_accepts_exactly_the_safe_statements": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        }
+      },
+      "threat": ""
+    },
+    "baseline: Secret redaction": {
+      "failed": 0,
+      "passed": 7,
+      "skipped": 0,
+      "status": "pass",
+      "tests": {
+        "tests/integration/test_ops.py::test_bugreport_is_useful_and_redacted": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/unit/obs/test_logging.py::test_logger_redacts_message_args_and_extras": {
+          "failed": 0,
+          "passed": 1,
+          "skipped": 0
+        },
+        "tests/unit/obs/test_logging.py::test_redact_text": {
+          "failed": 0,
+          "passed": 5,
+          "skipped": 0
+        }
+      },
+      "threat": ""
+    }
+  },
+  "host": "Darwin arm64, Python 3.13.11",
+  "measured_at": "2026-11-28",
+  "network_blocked_at_os_level": true,
+  "pass": true,
+  "pytest_exit": 0,
+  "seconds": 512.8
+}
