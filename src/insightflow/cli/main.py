@@ -376,6 +376,37 @@ def _cmd_peers(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_eval_private(args: argparse.Namespace) -> int:
+    """EV-06: adopter cases on the adopter's own host; the report stays local (0600)."""
+    from datetime import datetime
+
+    from insightflow.errors import InsightFlowError
+    from insightflow.eval import private
+
+    with _client(args) as client:
+        base = client.config.base_dir or Path.cwd()
+        cases = Path(args.dir) if args.dir else base / "insightflow" / "eval"
+        out = Path(args.out) if args.out else base / ".insightflow" / "eval-private"
+        try:
+            rep = private.run(
+                client,
+                cases,
+                out,
+                baseline=Path(args.baseline) if args.baseline else None,
+                now=datetime.fromisoformat(args.now) if args.now else None,
+            )
+        except InsightFlowError as exc:
+            print(f"error: {exc.detail}", file=sys.stderr)
+            return EXIT_FAIL
+    acc = rep["accuracy"]
+    print(
+        f"{rep['passed']}/{rep['cases']} private cases passed"
+        + (f" ({100 * acc:.1f}%)" if acc is not None else "")
+        + f"; {len(rep['regressions'])} regressions; report: {out / 'report.md'}"
+    )
+    return 2 if rep["regressions"] else EXIT_OK
+
+
 def _cmd_index_values(args: argparse.Namespace) -> int:
     with _client(args) as client:
         built = client.build_value_index(_cli_ctx(args), args.source, args.dimension or None)
@@ -670,6 +701,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             source_id=args.source_id,
             mode=args.mode,
             force=args.force,
+            locale=args.locale,
         )
     except ScaffoldError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1114,8 +1146,13 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p = sub.add_parser("init", help="create insightflow.yaml, a starter model and a policy")
     p.add_argument("--dir", default=".", help="project directory (default: current)")
     p.add_argument("--dsn", default="env:IF_DB_DSN", help="path, DSN or env:VAR (default)")
-    p.add_argument("--kind", default="sqlite", choices=["sqlite", "duckdb", "postgres", "mysql"])
+    p.add_argument(
+        "--kind", default="sqlite", choices=["sqlite", "duckdb", "postgres", "mysql", "files"]
+    )
     p.add_argument("--source-id", default="main")
+    p.add_argument(
+        "--locale", default="en-IN", help="en-IN/hi-IN default to an Apr-Mar fiscal year"
+    )
     p.add_argument("--mode", default="embedded", choices=["embedded", "sidecar"])
     p.add_argument("--force", action="store_true", help="overwrite existing files")
     p.set_defaults(func=_cmd_init)
@@ -1248,6 +1285,18 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
 
     ev = sub.add_parser("eval", help="golden-corpus evaluation (EV-01..EV-07)")
     evs = ev.add_subparsers(dest="eval_command", required=True)
+    p = evs.add_parser(
+        "private", help="run your own cases (./insightflow/eval/*.yaml) locally (EV-06)"
+    )
+    p.add_argument("--config", required=True)
+    p.add_argument("--dir", help="case directory (default: insightflow/eval next to the config)")
+    p.add_argument(
+        "--out", help="report directory (default: .insightflow/eval-private next to the config)"
+    )
+    p.add_argument("--baseline", help="a previous outcomes.json: exit 2 on regressions")
+    p.add_argument("--now", help="ISO time for cases that do not pin their own")
+    p.set_defaults(func=_cmd_eval_private)
+
     p = evs.add_parser("run", help="run the golden corpus offline against pack fixtures")
     p.add_argument("--pack", action="append", help="pack id (repeatable; default: all packs)")
     p.add_argument("--seed", type=int, default=42)

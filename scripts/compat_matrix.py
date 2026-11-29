@@ -24,6 +24,37 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 
+def export_folder(duckdb_path: Path, out: Path, fmt: str) -> Path:
+    """Every table of a DuckDB fixture as ``<table>.csv`` or ``<table>.parquet`` in ``out``
+    (the largest table as a Parquet folder partitioned by its first column, for parquet)."""
+    import duckdb
+
+    out.mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        tables = [
+            r[0]
+            for r in con.execute(
+                "SELECT table_name FROM duckdb_tables() ORDER BY estimated_size DESC"
+            ).fetchall()
+        ]
+        for i, t in enumerate(tables):
+            if fmt == "csv":
+                con.execute(f"COPY \"{t}\" TO '{out / (t + '.csv')}' (HEADER, DELIMITER ',')")
+            elif i == 0:
+                col = con.execute(
+                    "SELECT column_name FROM duckdb_columns() WHERE table_name = ? "
+                    "ORDER BY column_index LIMIT 1 OFFSET 2",
+                    [t],
+                ).fetchone()[0]
+                con.execute(f'COPY "{t}" TO \'{out / t}\' (FORMAT PARQUET, PARTITION_BY ("{col}"))')
+            else:
+                con.execute(f"COPY \"{t}\" TO '{out / (t + '.parquet')}' (FORMAT PARQUET)")
+    finally:
+        con.close()
+    return out
+
+
 def run_pack(srv: Any, pack_id: str) -> dict[str, Any]:
     """``srv`` is a test server, or a ("sqlite" | "duckdb", None) pair for the file sources."""
     from tests.servers import provision
@@ -35,7 +66,12 @@ def run_pack(srv: Any, pack_id: str) -> dict[str, Any]:
     ds = pack.generate(seed=42, size="tiny")
     with tempfile.TemporaryDirectory() as tmp:
         w = Path(tmp)
-        if isinstance(srv, tuple):
+        if isinstance(srv, tuple) and srv[0] in ("files-csv", "files-parquet"):
+            kind = "files"
+            dsn = str(
+                export_folder(ds.write_duckdb(w / "f.duckdb"), w / "export", srv[0].split("-")[1])
+            )
+        elif isinstance(srv, tuple):
             kind = srv[0]
             dsn = str(
                 ds.write_sqlite(w / "f.sqlite")
@@ -99,6 +135,8 @@ def run(out: Path | None = None) -> list[dict[str, Any]]:
     targets: list[tuple[str, Any]] = [
         ("SQLite (core)", lambda: nullcontext(("sqlite", None))),
         ("DuckDB (core)", lambda: nullcontext(("duckdb", None))),
+        ("Files: CSV folder", lambda: nullcontext(("files-csv", None))),
+        ("Files: Parquet folder", lambda: nullcontext(("files-parquet", None))),
     ]
     targets += [
         (f"PostgreSQL ({p.parent.name})", lambda p=p: servers.postgres(p))
@@ -112,7 +150,9 @@ def run(out: Path | None = None) -> list[dict[str, Any]]:
         rows.append(
             {
                 "label": label,
-                "kind": srv[0] if isinstance(srv, tuple) else srv.kind,
+                "kind": ("files" if str(srv[0]).startswith("files") else srv[0])
+                if isinstance(srv, tuple)
+                else srv.kind,
                 "results": results,
             }
         )

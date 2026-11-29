@@ -90,5 +90,5 @@ def test_hostile_value_is_bound_never_spliced(env: Any) -> None:
 
 def test_hostile_value_in_the_question_is_screened(env: Any) -> None:
     r = env.client.ask(f"net sales for {EVIL} last month", env.principal("manager"), now=env.now)
-    assert r.status in ("abstained", "denied", "clarification_needed") and r.data is None
+    assert r.status in ("abstained", "denied", "needs_clarification") and r.data is None
     assert bills(env) > 0

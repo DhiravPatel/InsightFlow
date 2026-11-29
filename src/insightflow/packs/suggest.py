@@ -165,7 +165,11 @@ def suggest(
 
     dims = []
     for d in doc.get("dimensions", []):
-        why = table_ok(_strings(d, {"id", "label", "synonyms", "values_alias", "description"}))
+        why = table_ok(
+            _strings(
+                d, {"id", "label", "synonyms", "values_alias", "value_synonyms", "description"}
+            )
+        )
         if why:
             dropped["dimensions"][d["id"]] = why
         else:
@@ -180,7 +184,8 @@ def suggest(
             continue
         why = table_ok(_strings(m, _PROSE))
         if why:
-            dropped["metrics"][m["id"]] = why
+            optional = m["id"] in set(pack.meta.get("optional_metrics", ()))
+            dropped["metrics"][m["id"]] = f"optional field absent: {why}" if optional else why
     changed = True
     while changed:  # metrics built from dropped metrics go too
         changed = False

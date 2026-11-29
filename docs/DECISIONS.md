@@ -1968,3 +1968,89 @@ restart or span sidecar replicas; a persistent answer index is M18/M20 work if n
    - **Why POST for deletes:** they keep the browser endpoint's same-origin and content-type
      checks.
    - **Contract:** the response schema is unchanged.
+
+## ADR-057 — Verification suites, file sources, retail calendars, Indian tax semantics (M24)
+
+**Status:** accepted. Items 3, 5 and 6 need sign-off.
+
+1. **Architecture claims are tested, not asserted** (U-02, U-03, U-05, RT-05, LG-04, ZC-03,
+   ZC-06; `tests/integration/test_architecture_claims.py`).
+   - **U-05:** every shipped number, KPI value and alt-text number in an 18-question set
+     across routes and personas traces to its evidence bundle.
+   - **U-02:** one answer's values are identical in its rows, chart data, CSV export,
+     dashboard tile and dashboard digest, and the KPI equals the sum of its parts.
+   - **U-03:** every engine's answer carries the IR hash of a validated plan.
+   - **RT-05:** the tier 1 prompt and schema for a narrow grant name only the granted
+     metrics, dimensions and table.
+   - **LG-04:** Hinglish and Hindi questions are answered by the dictionary and parser, with
+     zero model calls while a model is enabled.
+   - **ZC-03:** an embedded client opens, asks across engines, builds a dashboard and closes
+     without binding a port, listening, forking or spawning, and leaves no non-daemon thread.
+   - **ZC-06:** InsightFlow's own files contain no bill identifiers and no fact-table copy.
+   - **Defects these tests found, all fixed:**
+     - agentic answers did not record their plan as the answer's IR;
+     - RAG answers had no IR at all (they now carry a `Retrieve` node);
+     - dashboard-digest breakdown tiles lost their currency formatting.
+2. **Private adopter cases (EV-06).**
+   - **Command:** `insightflow eval private` reads `./insightflow/eval/*.yaml`, runs the cases
+     in a sandbox copy against the adopter's own sources (live store untouched), and writes
+     `outcomes.json` and `report.md` with owner-only permissions (0700 directory, 0600
+     files).
+   - **Regressions:** exit 2 on regressions against a baseline.
+   - **Scaffold:** `insightflow init` creates the directory with a README.
+3. **CSV / Parquet folders as a source (IF-SYS-019; needs sign-off).**
+   - **Querying:** a `files` connector exposes each CSV, CSV.GZ or Parquet file, or
+     partitioned Parquet directory, as a DuckDB view, queried in place.
+   - **Sealing:** the in-memory engine allows reads from that directory only, turns external
+     access off and locks its configuration. DuckDB itself refuses other paths, `http(s)`
+     and extension installs, and the safety gateway still admits only sealed SELECTs.
+   - **Data version:** a hash of file names, sizes and modification times.
+   - **Typing:** CSV types come from DuckDB's sniffer; there is no schema file. Parquet keeps
+     its types.
+   - **Measured:** RST golden tests 111/111 on both a CSV folder and a partitioned-Parquet
+     folder.
+4. **Retail 4-4-5 / 4-5-4 / 5-4-4 calendars without an IR change (NF-04).**
+   - **Calendar fields:** `retail_pattern` and `retail_year_end` (`last` or `nearest`).
+   - **Unit meaning:** on such a calendar, `month` means the retail period, `fiscal_quarter`
+     13 weeks and `fiscal_year` 52 or 53 weeks, with the 53rd week added to the last
+     period. A new `fiscal_period` unit would have changed the IR schema.
+   - **Ranges and buckets:** ranges resolve to exact boundaries; grain buckets compile to a
+     CASE over the boundaries inside the window. That is portable to all five dialects and
+     is converted to the column's time zone like the time filter.
+   - **Limit:** retail grains therefore require a time range.
+   - **Checked against** the published NRF calendar for FY2022–FY2026.
+   - **India default:** `insightflow init` with an Indian locale writes an April–March
+     fiscal calendar in Asia/Kolkata.
+5. **Indian tax and settlement semantics (TX-01..TX-04; needs sign-off).**
+   - **TX-01:**
+     - RST models CGST, SGST and IGST as separate measures, and `tax_collected` remains
+       their sum.
+     - Compensation cess is not modelled, because restaurant service attracts none.
+     - Metrics gain an optional `tax_treatment` (`excluded`, `included`,
+       `not_applicable`), and lint warns when a currency sales or revenue metric does not
+       declare it.
+     - Every pack now declares it. Retail shelf prices, e-commerce list prices and SaaS
+       billings and collections are GST-*included* by Indian practice; the rest are
+       *excluded*.
+     - An unset `tax_treatment` is left out of recorded definitions, so stores created
+       before this field keep their definition hashes and see no version conflicts.
+   - **TX-02:**
+     - The RST fixture gains gross order value, aggregator- and merchant-funded discounts,
+       packaging and settlement per aggregator order.
+     - These come from a separate random stream, so every previously generated value is
+       byte-identical.
+     - Five measures are added, with the payout identity tested.
+     - "Aggregator revenue" is an ambiguous term: finance resolves it to the settlement;
+       managers, VPs and founders to gross order value; anyone else gets a clarification.
+   - **TX-03:** dimensions gain `value_synonyms` (stored value → words users say),
+     indexed as value-index aliases. RST payment modes map GPay, PhonePe and BHIM to UPI,
+     RuPay, Visa and Mastercard to card, and nakad to cash. Wallet aliases apply only where
+     that value exists.
+   - **TX-04:**
+     - The FIN fixture gains `tds_amount` (2% for some customers) and `is_einvoiced`,
+       through deterministic expressions with no random draws.
+     - Two metrics are listed as `optional_metrics`. The mapping assistant drops them,
+       labelled "optional field absent", when an adopter's invoices have no such columns.
+6. **Golden-test totals change.** RST gains 24 golden tests and FIN 6, all generated by the
+   independent references and passing. The compatibility matrix is regenerated with the
+   two file-folder sources (`docs/compatibility.md`).

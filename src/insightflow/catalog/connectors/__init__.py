@@ -37,6 +37,10 @@ def create_connector(
         from insightflow.catalog.connectors.sqlite import SQLiteConnector
 
         return SQLiteConnector(cfg.id, path)
+    if cfg.kind == "files":
+        from insightflow.catalog.connectors.files import FilesConnector
+
+        return FilesConnector(cfg.id, path, max_memory_mb=max_memory_mb)
     if cfg.kind == "duckdb":
         from insightflow.catalog.connectors.duckdb import DuckDBConnector
 

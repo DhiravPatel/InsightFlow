@@ -226,7 +226,7 @@ class FeaturesConfig(_Strict):
 
 class ConnectorConfig(_Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
-    kind: Literal["sqlite", "duckdb", "postgres", "mysql"]
+    kind: Literal["sqlite", "duckdb", "postgres", "mysql", "files"]
     #: A path, a DSN, ``env:VAR`` or ``secretfile:PATH`` (resolved at connect time, never
     #: logged; a secret file is re-read on reload/SIGHUP). Relative paths are resolved
     #: against the directory of the config file.

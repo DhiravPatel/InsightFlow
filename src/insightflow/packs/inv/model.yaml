@@ -194,6 +194,7 @@ metrics:
     filters: ["purchase_orders.status != 'cancelled'", "purchase_orders.is_test = false"]
     time: {column: purchase_orders.po_date, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # TX-01: amounts are before GST
     unit: currency
     currency: INR
     direction: neutral

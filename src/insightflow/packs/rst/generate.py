@@ -81,7 +81,9 @@ CREATE TABLE kots (kot_id INTEGER PRIMARY KEY, bill_id INTEGER NOT NULL REFERENC
   created_at TIMESTAMP NOT NULL);
 CREATE TABLE aggregator_orders (agg_order_id INTEGER PRIMARY KEY,
   bill_id INTEGER NOT NULL REFERENCES bills (bill_id), aggregator VARCHAR NOT NULL,
-  commission_amount DECIMAL(12,2) NOT NULL);
+  commission_amount DECIMAL(12,2) NOT NULL, gross_order_value DECIMAL(12,2) NOT NULL,
+  aggregator_discount DECIMAL(12,2) NOT NULL, merchant_discount DECIMAL(12,2) NOT NULL,
+  packaging_charge DECIMAL(12,2) NOT NULL, settlement_amount DECIMAL(12,2) NOT NULL);
 CREATE TABLE payments (payment_id INTEGER PRIMARY KEY, bill_id INTEGER NOT NULL REFERENCES bills (bill_id),
   mode VARCHAR NOT NULL, amount DECIMAL(12,2) NOT NULL);
 CREATE TABLE inventory_consumption (consumption_id INTEGER PRIMARY KEY,
@@ -117,7 +119,17 @@ COLUMNS = {
     ),
     "bill_items": ("bill_item_id", "bill_id", "item_id", "quantity", "net_amount", "is_void"),
     "kots": ("kot_id", "bill_id", "item_id", "quantity", "is_void", "created_at"),
-    "aggregator_orders": ("agg_order_id", "bill_id", "aggregator", "commission_amount"),
+    "aggregator_orders": (
+        "agg_order_id",
+        "bill_id",
+        "aggregator",
+        "commission_amount",
+        "gross_order_value",
+        "aggregator_discount",
+        "merchant_discount",
+        "packaging_charge",
+        "settlement_amount",
+    ),
     "payments": ("payment_id", "bill_id", "mode", "amount"),
     "inventory_consumption": ("consumption_id", "outlet_id", "consumed_at", "consumption_value"),
 }
@@ -152,6 +164,40 @@ _CAPTAINS = [
     "Lata",
 ]
 CENT = Decimal("0.01")
+
+
+def _settlement_columns(
+    aggs: list[tuple[Any, ...]], bills: list[tuple[Any, ...]], seed: int
+) -> list[tuple[Any, ...]]:
+    """TX-02 aggregator settlement measures, from a *separate* random stream so every value
+    the main stream produced (and every existing golden expectation) is unchanged.
+
+    gross order value = the bill's item total; merchant discount = the outlet-funded discount
+    already on the bill; aggregator discount = platform-funded (not deducted from the payout);
+    settlement = gross - merchant discount + packaging - commission."""
+    xr = random.Random(seed * 1_000_003 + 17)  # fixture data, not security
+    by_bill = {b[0]: b for b in bills}
+    out = []
+    for agg_id, bill_id, aggregator, commission in aggs:
+        bill = by_bill[bill_id]
+        gross, merchant = bill[11], bill[12]
+        platform = (gross * xr.randint(0, 12) / 100).quantize(CENT)
+        packaging = Decimal(xr.choice([0, 0, 10, 20, 30])).quantize(CENT)
+        settlement = (gross - merchant + packaging - commission).quantize(CENT)
+        out.append(
+            (
+                agg_id,
+                bill_id,
+                aggregator,
+                commission,
+                gross,
+                platform,
+                merchant,
+                packaging,
+                settlement,
+            )
+        )
+    return out
 
 
 def _money(paise: int) -> Decimal:
@@ -381,7 +427,7 @@ def generate(seed: int = 42, size: str = "tiny") -> Dataset:
         "bills": bills,
         "bill_items": lines,
         "kots": kots,
-        "aggregator_orders": aggs,
+        "aggregator_orders": _settlement_columns(aggs, bills, seed),
         "payments": pays,
         "inventory_consumption": consumption,
     }

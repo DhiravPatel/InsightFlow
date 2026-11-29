@@ -37,6 +37,7 @@ metrics:
     filters: ["orders.is_test = false", "orders.is_duplicate = false"]
     time: {column: orders.placed_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -51,6 +52,7 @@ metrics:
     filters: ["orders.status NOT IN ('cancelled', 'failed')", "orders.is_test = false", "orders.is_duplicate = false"]
     time: {column: orders.placed_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -77,6 +79,7 @@ metrics:
     owner: finance_owner
     type: derived
     expression: item_net_sales - refund_amount
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -102,6 +105,7 @@ metrics:
     type: ratio
     numerator: net_revenue
     denominator: orders
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -336,6 +340,7 @@ metrics:
               "orders.is_test = false", "orders.is_duplicate = false"]
     time: {column: orders.placed_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good

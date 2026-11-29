@@ -39,6 +39,7 @@ metrics:
     filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: up_good
@@ -60,6 +61,7 @@ metrics:
     filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: up_good
@@ -91,6 +93,7 @@ metrics:
     type: ratio
     numerator: net_sales
     denominator: orders
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: up_good
@@ -139,6 +142,7 @@ metrics:
     filters: ["bill_items.is_void = false", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: up_good
@@ -231,6 +235,7 @@ metrics:
     filters: ["bills.order_source IN ('SWG', 'ZMT')", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: neutral
@@ -281,6 +286,133 @@ metrics:
     direction: neutral
     additive: true
     plausible_range: {min: 0}
+  # TX-01: GST components as separate measures (no compensation cess on restaurant service).
+  - id: cgst
+    label: CGST
+    synonyms: [central GST, central tax]
+    owner: finance_owner
+    type: sum
+    expression: bills.cgst
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: not_applicable
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: sgst
+    label: SGST
+    synonyms: [state GST, state tax]
+    owner: finance_owner
+    type: sum
+    expression: bills.sgst
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: not_applicable
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: igst
+    label: IGST
+    synonyms: [integrated GST, inter-state tax]
+    owner: finance_owner
+    type: sum
+    expression: bills.igst
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: not_applicable
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  # TX-02: aggregator settlement measures, each separate. "Aggregator revenue" is ambiguous and
+  # resolves by persona: finance reads the settlement, operations the gross order value.
+  - id: aggregator_gov
+    label: Aggregator gross order value
+    synonyms: [aggregator GOV, aggregator revenue, delivery app gross]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.gross_order_value
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: excluded
+    persona_default: [manager, vp, founder]
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: aggregator_discount
+    label: Aggregator-funded discount
+    synonyms: [platform discount, aggregator discount]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.aggregator_discount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: merchant_discount
+    label: Merchant-funded discount on aggregator orders
+    synonyms: [merchant discount, restaurant funded discount]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.merchant_discount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  - id: packaging_charges
+    label: Packaging charges
+    synonyms: [packing charges, packaging fee]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.packaging_charge
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: aggregator_settlement
+    label: Aggregator settlement
+    synonyms: [settlement amount, aggregator payout, aggregator revenue]
+    owner: finance_owner
+    type: sum
+    entity: aggregator_orders
+    expression: aggregator_orders.settlement_amount
+    filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
+    time: {column: bills.settled_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: excluded
+    persona_default: [finance]
+    direction: up_good
+    additive: true
+    plausible_range: {min: 0}
   - id: food_item_sales
     label: Food item sales
     owner: finance_owner
@@ -290,6 +422,7 @@ metrics:
     filters: ["items.is_food = true", "bill_items.is_void = false", "bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # bill sub_total is before GST (cgst/sgst/igst are separate)
     unit: currency
     currency: INR
     direction: up_good
@@ -420,11 +553,13 @@ dimensions:
   - {id: category, label: Category, column: categories.category_name, synonyms: [menu category, section], indexable: true}
   - {id: channel, label: Order channel, column: bills.order_source, synonyms: [source, platform, order source], indexable: true,
      values_alias: {SWG: Swiggy, ZMT: Zomato, DIN: Dine-in, TKW: Takeaway}}
-  - {id: payment_mode, label: Payment mode, column: payments.mode, synonyms: [tender, payment method], indexable: true}
+  - {id: payment_mode, label: Payment mode, column: payments.mode, synonyms: [tender, payment method], indexable: true,
+     value_synonyms: {UPI: [GPay, Google Pay, PhonePe, BHIM, UPI payment], card: [credit card, debit card, RuPay, Visa, Mastercard],
+                      cash: [nakad, cash payment], wallet: [Paytm wallet, Amazon Pay, MobiKwik]}}  # TX-03
   - {id: captain, label: Captain, column: staff.staff_name, key: staff.staff_id, synonyms: [waiter, steward, server], indexable: true, high_cardinality: true}
   - {id: city, label: City, column: outlets.city, synonyms: [shehar, location city], indexable: true}
   - {id: daypart, label: Daypart, column: bills.daypart, synonyms: [time slot, meal period], indexable: true}
   - {id: customer_name, label: Customer, column: customers.customer_name, pii: true}
 glossary:
   - {term: revenue, maps_to: {metric: net_sales}}
-ambiguous_terms: [sales, cancellations, customers]  # GC-RST-0160
+ambiguous_terms: [sales, cancellations, customers, aggregator revenue]  # GC-RST-0160; TX-02

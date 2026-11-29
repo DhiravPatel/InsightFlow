@@ -72,9 +72,11 @@ def resolve_range(
     unit: PeriodUnit = rng.unit
     local_now = now.astimezone(zone).replace(tzinfo=None)
     current = period_start(local_now, unit, cal)
-    first = shift(current, unit, rng.offset - rng.count + 1)
-    end = shift(current, unit, rng.offset + 1)
+    first = shift(current, unit, rng.offset - rng.count + 1, cal)
+    end = shift(current, unit, rng.offset + 1, cal)
     label_unit = unit.replace("_", " ")
+    if cal.retail_pattern is not None and unit == "month":
+        label_unit = f"retail period ({cal.retail_pattern})"
 
     def ago(offset: int) -> str:
         if offset == 0:
@@ -85,8 +87,8 @@ def resolve_range(
 
     if rng.to_date:
         elapsed = local_now - current
-        last_start = shift(current, unit, rng.offset)
-        last_len = shift(last_start, unit, 1) - last_start
+        last_start = shift(current, unit, rng.offset, cal)
+        last_len = shift(last_start, unit, 1, cal) - last_start
         end = last_start + min(elapsed, last_len)
         if end <= first:
             raise CompileError("to-date window is empty at this moment", code="IF-COMPILE-TIME")

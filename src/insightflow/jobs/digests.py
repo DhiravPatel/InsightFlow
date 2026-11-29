@@ -487,9 +487,8 @@ def render(
             change = f" ({k.delta_pct:+.1f}% vs previous)" if k.delta_pct is not None else ""
             badge = "" if t.certified else ' <span class="b">uncertified</span>'
             body.append(f'<p><span class="n">{esc(value)}</span>{esc(change)}{badge}</p>')
-        elif rows and len(t.data.columns if t.data else ()) >= 2:
-            unit = t.kpis[0].unit if t.kpis else None
-            currency = t.kpis[0].currency if t.kpis else None
+        elif rows and t.data is not None and len(t.data.columns) >= 2:
+            _label, unit, currency = labels(t.data.columns[-1])  # the metric column's unit
             body.append(_bars(t.title, rows, unit, currency, locale))
             body.append(
                 "<table>"

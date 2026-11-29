@@ -63,6 +63,14 @@ class Calendar(_Strict):
     fiscal_year_start: str = "01-01"
     week_start: Literal["monday", "sunday"] = "monday"
     timezone: str = "UTC"
+    #: NF-04 retail calendar: weeks per period in each 13-week quarter. With a pattern,
+    #: ``month`` means the retail period, ``fiscal_quarter`` 13 weeks and ``fiscal_year`` 52 or
+    #: 53 weeks (the 53rd week extends the last period). The fiscal year ends on the
+    #: ``retail_year_end`` ("last" or "nearest") week-end day of the month before
+    #: ``fiscal_year_start`` (e.g. NRF: 02-01, sunday weeks, nearest: the Saturday nearest
+    #: 31 January). The year is named after the calendar year it starts in.
+    retail_pattern: Literal["4-4-5", "4-5-4", "5-4-4"] | None = None
+    retail_year_end: Literal["last", "nearest"] = "last"
 
     @field_validator("fiscal_year_start")
     @classmethod
@@ -209,6 +217,9 @@ class Metric(_Strict):
     version: int = Field(default=1, ge=1)
     visibility: Literal["scoped", "company_aggregate_allowed"] = "scoped"
     peer_benchmark: Literal["none", "anonymized"] = "none"
+    #: TX-01: whether the amount includes indirect tax (GST). Sales and revenue metrics in
+    #: currency must declare it (lint warning otherwise).
+    tax_treatment: Literal["excluded", "included", "not_applicable"] | None = None
     #: ISO-8601 duration, e.g. PT2H or P1D (ACC-M13).
     freshness_sla: str | None = None
     golden_tests: tuple[str, ...] = ()
@@ -296,6 +307,9 @@ class Dimension(_Strict):
     #: state): a row scope on this dimension may be applied through them (ADR-046).
     scope_aliases: tuple[str, ...] = ()
     values_alias: dict[str, str] = Field(default_factory=dict)
+    #: TX-03 alias table: stored value -> words users say for it ("UPI": [GPay, PhonePe]).
+    #: Indexed as value-index aliases when the value index is built.
+    value_synonyms: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
 class GlossaryTarget(_Strict):

@@ -503,6 +503,10 @@ class InsightFlow:
                 definition = (b if b is not None and b.version == m.version else m).model_dump(
                     mode="json"
                 )
+                # Fields added after release are left out while unset, so definitions
+                # recorded before them keep the same hash (no spurious version conflicts).
+                if definition.get("tax_treatment") is None:
+                    definition.pop("tax_treatment", None)
                 recorded[m.id] = definition
                 store.record_metric_version(ctx.tenant_id, m.id, m.version, definition, m.owner)
             self._definitions[ctx.tenant_id] = recorded
@@ -1241,11 +1245,18 @@ class InsightFlow:
             n = self._values.replace_dimension(
                 ctx.tenant_id, d.id, [(r[0], r[1], r[2]) for r in rows[:limit]], truncated=truncated
             )
+            present = {r[0] for r in rows}
             for raw, display in d.values_alias.items():  # model-declared aliases (VI-06)
-                if any(r[0] == raw for r in rows):
+                if raw in present:
                     self._values.set_alias(
                         ctx.tenant_id, d.id, display, raw, actor=f"model:{ctx.user_id}"
                     )
+            for raw, words in d.value_synonyms.items():  # TX-03 alias tables
+                if raw in present:
+                    for w in words:
+                        self._values.set_alias(
+                            ctx.tenant_id, d.id, w, raw, actor=f"model:{ctx.user_id}"
+                        )
             built[d.id] = (n, truncated)
         self._audit_event(ctx, "value_index.build", "ok", {"dimensions": sorted(built)})
         return built

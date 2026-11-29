@@ -100,6 +100,32 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
         0.75 * max(0.5, retrieval.top.coverage if retrieval.top else 0.5),
         ["answer quotes documents; nothing was computed"],
     )
+    # U-03: the retrieval is an IR Retrieve node like any other plan (closed schema).
+    from dataclasses import replace as _replace
+    from typing import get_args
+
+    from insightflow.ir.nodes import Collection, Retrieve
+
+    readable = [
+        c
+        for c in get_args(Collection)
+        if "*" in p.decision.collections or c in p.decision.collections
+    ]
+    rdoc = (
+        IRDocument(
+            root="n1",
+            nodes={
+                "n1": Retrieve(
+                    query_text=(p.question.text if p.question else "document question")[:512],
+                    collections=tuple(readable[:8]),
+                )
+            },
+        )
+        if readable
+        else None
+    )
+    if rdoc is not None:
+        p.route = _replace(p.route, document=rdoc)
     resp = AskResponse(
         request_id=p.request_id,
         status="answered",
@@ -111,7 +137,10 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
         narrative=Narrative(short=short, full=full),
         citations=tuple(_json(c) for c in ans.citations),
         provenance=svc._provenance(
-            p, source_ids=tuple(sorted({c["doc_id"] for c in ans.citations}))
+            p,
+            source_ids=tuple(sorted({c["doc_id"] for c in ans.citations})),
+            ir_hash=ir_hash(rdoc) if rdoc is not None else None,
+            ir_version=rdoc.ir_version if rdoc is not None else None,
         ),
         assumptions=tuple(p.understanding.assumptions) if p.understanding else (),
         limitations=(UNCERT_DOC, *ans.notes),
@@ -300,6 +329,10 @@ def _agent_response(svc: AskService, p: Plan, out: Outcome, tools: Tools) -> Ask
     resp = resp.model_copy(
         update={"cost": resp.cost.model_copy(update={"queries": len(tools.queries)})}
     )
+    if out.plan is not None:  # U-03: the executed plan is this answer's IR (feedback, audit)
+        from dataclasses import replace as _replace
+
+        p.route = _replace(p.route, document=out.plan)
     svc._remember(
         p,
         {

@@ -175,3 +175,33 @@ def test_fixture_golden_tests_certify_on_the_fixture_only(
         main(["metric-test", "--config", cfg2, "--source", "pos", "--metric", "net_sales", *GOV])
         == 1
     )
+
+
+def test_init_defaults_india_to_an_april_fiscal_year(tmp_path: Path) -> None:
+    """NF-04: India tenants default to April-March; others to the calendar year. EV-06 dir."""
+    import yaml as _yaml
+
+    from insightflow.cli.scaffold import init_project
+    from insightflow.semantic import load_model_text
+
+    for locale, fy, tz in (
+        ("en-IN", "04-01", "Asia/Kolkata"),
+        ("hi-IN", "04-01", "Asia/Kolkata"),
+        ("en-US", "01-01", "UTC"),
+    ):
+        d = tmp_path / locale
+        init_project(d, dsn="./data", kind="files", locale=locale)
+        model = load_model_text((d / "semantic" / "model.yaml").read_text())
+        cal = model.model.calendar(None)
+        assert (cal.fiscal_year_start, cal.timezone) == (fy, tz), locale
+        assert (
+            (d / "insightflow" / "eval" / "README.md")
+            .read_text()
+            .startswith("# Private evaluation cases")
+        )
+        assert (
+            _yaml.safe_load((d / "insightflow.yaml").read_text())["insightflow"]["connectors"][0][
+                "kind"
+            ]
+            == "files"
+        )

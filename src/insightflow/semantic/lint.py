@@ -342,6 +342,17 @@ class _Lint:
                 )
         if metric.type in ("ratio", "derived") and metric.additive:
             self.err("ACC-M23", where, f"{metric.type} metrics are not additive")
+        words = " ".join([metric.id.replace("_", " "), metric.label, *metric.synonyms]).lower()
+        if (
+            metric.unit == "currency"
+            and metric.tax_treatment is None
+            and re.search(r"\b(sales|revenue|turnover|gmv|order value)\b", words)
+        ):
+            self.warn(
+                "TX-01",
+                where,
+                "sales/revenue metric should declare tax_treatment (GST included or excluded)",
+            )
         if len(self.issues) > n_errors and any(
             i.severity == "error" for i in self.issues[n_errors:]
         ):

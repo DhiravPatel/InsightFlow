@@ -253,6 +253,7 @@ metrics:
     column: opportunities.closed_at
     timezone: Asia/Kolkata
   calendar: fiscal_in
+  tax_treatment: excluded  # TX-01: amounts are before GST
   unit: currency
   currency: INR
   direction: up_good
@@ -378,6 +379,7 @@ metrics:
     column: quotas.quota_date
     timezone: Asia/Kolkata
   calendar: fiscal_in
+  tax_treatment: excluded  # TX-01: amounts are before GST
   unit: currency
   currency: INR
   direction: neutral

@@ -94,6 +94,30 @@ Connector `dsn` can be a path, a URL, `env:VAR`, or `secretfile:/run/secrets/pos
 Credentials should be read-only. `insightflow connect --config insightflow.yaml --source pos`
 reports whether the credential could write, and how to fix it.
 
+## CSV / Parquet folder sources (IF-SYS-019)
+
+```yaml
+connectors:
+  - {id: exports, kind: files, dsn: /data/exports}   # *.csv, *.csv.gz, *.parquet, or a folder of parquet
+```
+
+- **Views:** each file becomes a view named after the file, and a folder of Parquet files
+  becomes one partitioned view. Files are read in place; nothing is imported.
+- **Sealed engine:** it can read only this folder. Other paths on disk, `http(s)://` and
+  extension installs are refused.
+- **Cache freshness:** replacing a file changes the data version, so cached answers for it
+  are not reused.
+- **Least privilege:** make the folder read-only for the InsightFlow user; `insightflow
+  connect` warns when it is writable.
+
+## Private evaluation cases (EV-06)
+
+`insightflow eval private --config insightflow.yaml` runs your own golden questions from
+`insightflow/eval/*.yaml` against your sources. It works on a copy of the metadata store,
+with the cache off. The report is `.insightflow/eval-private/report.md`, readable only by
+you. To catch regressions, keep the last `outcomes.json` and pass it as `--baseline`; the
+command exits 2 when a case that passed now fails. Run it after model or policy changes.
+
 ## Source outages and slow queries
 
 - **Server down or restarting:** asks return `status: failed` with "The data source could not

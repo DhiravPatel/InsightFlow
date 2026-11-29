@@ -68,6 +68,15 @@ ATOMICS = {
     ),
     "aggregator_commission": Atomic("aggs", "sum", _settled, lambda r: r["commission_amount"]),
     "tax_collected": Atomic("bills", "sum", _settled, lambda r: r["cgst"] + r["sgst"] + r["igst"]),
+    # TX-01 GST components and TX-02 aggregator settlement measures.
+    "cgst": Atomic("bills", "sum", _settled, lambda r: r["cgst"]),
+    "sgst": Atomic("bills", "sum", _settled, lambda r: r["sgst"]),
+    "igst": Atomic("bills", "sum", _settled, lambda r: r["igst"]),
+    "aggregator_gov": Atomic("aggs", "sum", _settled, lambda r: r["gross_order_value"]),
+    "aggregator_discount": Atomic("aggs", "sum", _settled, lambda r: r["aggregator_discount"]),
+    "merchant_discount": Atomic("aggs", "sum", _settled, lambda r: r["merchant_discount"]),
+    "packaging_charges": Atomic("aggs", "sum", _settled, lambda r: r["packaging_charge"]),
+    "aggregator_settlement": Atomic("aggs", "sum", _settled, lambda r: r["settlement_amount"]),
     "food_item_sales": Atomic(
         "lines",
         "sum",

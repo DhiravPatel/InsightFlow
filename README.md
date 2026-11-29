@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 13 (M23: dashboards whose tiles re-run under each viewer's policy, persona dashboards, dashboard digests, anonymized peer benchmarks, cache warm-up).**
+**Status: Phase 14 (M24: architecture claims verified by tests, private adopter cases, CSV/Parquet folder sources, retail 4-4-5 calendars, Indian GST and aggregator settlement semantics).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -32,7 +32,31 @@ Phase 4 adds:
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
 
-Phase 13 adds dashboards and benchmarks:
+Phase 14 verifies the architecture and completes the India context:
+
+- **Architecture claims as tests.** Each of these is a test that fails if the claim breaks:
+  - one number on every surface;
+  - an IR plan behind every engine;
+  - every number traced to evidence;
+  - models see only the authorized schema;
+  - language handled without models;
+  - no new server, process or listener;
+  - no copy of the data.
+- **Private evaluation cases** (`insightflow eval private`): your own golden questions in
+  `insightflow/eval/*.yaml`, run on your host against your data, with a local report.
+- **CSV / Parquet folders** as a read-only source (`kind: files`), queried in place by an
+  engine sealed to that folder.
+- **Retail 4-4-5 / 4-5-4 / 5-4-4 calendars** (`retail_pattern` on a calendar). India
+  projects default to the April–March fiscal year.
+- **GST and settlement semantics:**
+  - CGST, SGST and IGST as separate measures, and a GST treatment declared on every sales
+    metric;
+  - aggregator gross order value, discounts, packaging and settlement, with "aggregator
+    revenue" resolved per persona;
+  - payment-mode aliases (GPay → UPI);
+  - optional TDS and e-invoice fields in the finance pack.
+
+Phase 13 added dashboards and benchmarks:
 
 - **Pinned tiles** store the question's plan, never its numbers. Each viewer sees each tile
   re-run under their own access, so one dashboard shared with managers shows every manager
@@ -191,6 +215,8 @@ insightflow documents refresh ./docs --config insightflow.yaml --user gov --role
 insightflow dashboard persona --config insightflow.yaml --user u1 --role store_manager
 insightflow peers net_sales --config insightflow.yaml --user u1 --role store_manager
 insightflow run-job warm-cache --config insightflow.yaml
+insightflow eval private --config insightflow.yaml       # ./insightflow/eval/*.yaml, local report
+insightflow init --kind files --dsn ./exports --locale en-IN   # CSV/Parquet folder, Apr-Mar fiscal
 insightflow documents ingest ./docs/sop --config insightflow.yaml --user gov --role governance \
     --remove-missing                                              # index SOPs / policies / targets
 insightflow documents list --config insightflow.yaml --user gov --role governance

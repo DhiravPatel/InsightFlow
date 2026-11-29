@@ -38,6 +38,7 @@ metrics:
     filters: ["transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
     time: {column: transactions.txn_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -63,6 +64,7 @@ metrics:
     owner: finance_owner
     type: derived
     expression: gross_sales - return_amount
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -183,6 +185,7 @@ metrics:
     filters: ["transaction_lines.promo_id IS NOT NULL", "transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
     time: {column: transactions.txn_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: neutral
@@ -221,6 +224,7 @@ metrics:
     filters: ["transactions.member_id IS NOT NULL", "transactions.txn_type = 'sale'", "transactions.is_test = false", "transactions.is_duplicate = false"]
     time: {column: transactions.txn_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -300,6 +304,7 @@ metrics:
     cohort: {column: stores.opened_on, months_before_window: 13}
     time: {column: transactions.txn_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -315,6 +320,7 @@ metrics:
     time_shift_days: 364
     time: {column: transactions.txn_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -351,6 +357,7 @@ metrics:
     owner: finance_owner
     type: derived
     expression: lfl_gross_sales - lfl_returns
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good
@@ -360,6 +367,7 @@ metrics:
     owner: finance_owner
     type: derived
     expression: lfl_gross_sales_ly - lfl_returns_ly
+    tax_treatment: included  # TX-01: prices are GST-inclusive (MRP / invoice totals)
     unit: currency
     currency: INR
     direction: up_good

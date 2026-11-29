@@ -44,6 +44,7 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M21 | complete; three items need sign-off (ADR-054) | Security report: 14/14 Part XV controls + 5 baseline checks pass offline (docs/eval/security-report.md); exports need a separate grant, re-run under current policy, capped, watermarked, audited; differencing alerts (live, cache-hit replay, audit-log scan); alert sink with signed loopback webhook; idle-window CPU-capped document refresh measured under the cap | Export button in `<InsightAsk>`; blocking (not just alerting) on differencing; EX-01..04 plugin registrations |
 | M22 | complete; three items need sign-off (ADR-055) | Plugin registry (config modules or code) for agent tools + templates, document loaders + ACL mappers, chart types; YAML dictionaries validated; every boundary enforced (schema, policy annotations per call, read-only under zero cost, governed data only, timeouts, accessibility checks, claim-checked alt text); `<InsightAsk>` export button (React + Web Component, Playwright) | New collection names (IR change); router changes for plugin templates; plugin sandboxing beyond in-process enforcement |
 | M23 | complete; three items need sign-off (ADR-056) | Pinned tiles store IR and re-run under each viewer's policy (manager 2 outlets, VP 5 on one shared tile; ungranted viewer: no data); persona dashboards; dashboard digests as static HTML per recipient; anonymized peer buckets with ≥ 5 peers and no peer identities; warm-up fills the cache under the CPU cap and dashboards then open from cache | Natural-language triggers for dashboards and peer ranking (response-contract route); PNG/PDF rendering |
+| M24 | complete pending review fixes; three items need sign-off (ADR-057) | Architecture claims U-02/U-03/U-05/RT-05/LG-04/ZC-03/ZC-06 verified by tests (3 defects found and fixed); private adopter cases (EV-06); CSV/Parquet folder sources sealed to their folder, RST 111/111 on both; NF-04 retail calendars matching NRF FY2022-26 and India Apr-Mar default; TX-01..04 in the packs (GST components, aggregator settlement with persona-resolved revenue, payment-mode aliases, optional TDS/e-invoice); eval unchanged, no regressions | Compensation cess (no data); object stores; PNG/PDF digests |
 
 
 ---
@@ -178,6 +179,10 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 ### M23 — Dashboards, peer benchmarks, warm-up *(follows M22)*
 - **IDs:** DB-01, DB-02, DB-03, IF-SYS-044, OH-05, IF-SYS-112-V04, plus a re-check of P-03, P-04, IF-SYS-108-V03.
 - **Exit:** a shared tile shows each viewer only their scope; persona dashboard from the KPI set; dashboard digest per recipient; peer benchmark leaks no peer identity or value and refuses groups under 5; warm-up measured under its CPU cap with cache-served views.
+
+### M24 — Verification and India locale *(follows M23; chosen by the user)*
+- **IDs:** U-02, U-03, U-05, RT-05, LG-04, ZC-03, ZC-06, EV-06, IF-SYS-019, NF-04, TX-01..TX-04.
+- **Exit:** each architecture claim has a test that fails when the claim breaks; file sources and retail calendars pass golden tests on real engines; TX semantics present in the packs with independent references; eval shows no regressions.
 
 ---
 

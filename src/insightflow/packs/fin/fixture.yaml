@@ -88,6 +88,11 @@ fixture:
         due_date: {after: issued_at, days: [30, 30.01]}
         aged_90_at: {after: issued_at, days: [90, 90.01]}
         paid_at: {after: issued_at, days: [8, 150], null: 0.12}
+        # TX-04 (optional fields): TDS deducted by the customer at 2% (194Q-style), and whether
+        # the invoice carries an e-invoice IRN. Deterministic: no random draws, so every other
+        # generated value is unchanged.
+        tds_amount: {expr: "CASE WHEN customer_account IN ('Reliance Retail', 'DMart', 'Flipkart Wholesale', 'Metro Cash and Carry') THEN ROUND(amount * 0.02, 2) ELSE 0.00 END"}
+        is_einvoiced: {expr: "CASE WHEN customer_account IN ('Nykaa', 'Lulu Hypermarket') THEN false ELSE true END"}
     ap_bills:
       key: bill_id
       parent: gl_entries

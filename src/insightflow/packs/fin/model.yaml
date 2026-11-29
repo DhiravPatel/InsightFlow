@@ -37,6 +37,7 @@ metrics:
     filters: ["gl_entries.posted = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false", "gl_entries.acct_type IN ('revenue')"]
     time: {column: gl_entries.posting_date, timezone: Asia/Kolkata}
     calendar: fiscal_in
+    tax_treatment: excluded  # TX-01: amounts are before GST
     unit: currency
     currency: INR
     direction: up_good
@@ -185,6 +186,39 @@ metrics:
     unit: currency
     currency: INR
     direction: down_good
+    additive: true
+    plausible_range: {min: 0}
+  # TX-04: optional Indian compliance fields. The mapping assistant drops these when the
+  # adopter's invoices have no TDS / IRN columns.
+  - id: tds_deducted
+    label: TDS deducted by customers
+    synonyms: [TDS, tax deducted at source, TDS receivable]
+    owner: finance_owner
+    type: sum
+    entity: ar_invoices
+    expression: ar_invoices.tds_amount
+    filters: ["gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: ar_invoices.issued_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    direction: neutral
+    additive: true
+    plausible_range: {min: 0}
+  - id: einvoiced_amount
+    label: E-invoiced amount
+    synonyms: [e-invoice value, IRN invoices, e invoicing]
+    owner: finance_owner
+    type: sum
+    entity: ar_invoices
+    expression: ar_invoices.amount
+    filters: ["ar_invoices.is_einvoiced = true", "gl_entries.is_test = false", "gl_entries.is_duplicate = false"]
+    time: {column: ar_invoices.issued_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: currency
+    currency: INR
+    tax_treatment: excluded
+    direction: up_good
     additive: true
     plausible_range: {min: 0}
   - id: ap_balance

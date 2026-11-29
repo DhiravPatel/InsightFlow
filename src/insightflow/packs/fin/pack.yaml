@@ -13,6 +13,8 @@ pack:
   template_metrics: [revenue, cogs, gross_profit, opex, ebitda, ebitda_margin, net_profit, budget_variance,
                      dso, dpo, ar_balance, ap_balance, cash_balance, net_cash_flow, ar_over_90, expense_by_head]
   helper_metrics: [budget_amount, posting_days]
+  # TX-04: modelled only where the adopter's invoices carry these fields.
+  optional_metrics: [tds_deducted, einvoiced_amount]
   unsupported_metrics: {}
   persona_kpis:
     frontline: [expense_by_head]
