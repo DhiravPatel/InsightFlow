@@ -52,6 +52,7 @@ from insightflow.normalize.numbers import display as fmt
 from insightflow.rag.answer import Quote, best_quote, citation, describe
 from insightflow.rag.retrieve import _stem
 from insightflow.semantic.lint import ResolvedModel
+from insightflow.semantic.model import Calendar
 
 GRAINS = {"day", "week", "month", "quarter", "year", "fiscal_quarter", "fiscal_year"}
 DOC_CONTEXT = ["sop", "meeting_notes", "board_pack", "policy"]
@@ -110,8 +111,15 @@ class Request:
         sign = "+" if v > 0 else ("\u2212" if v < 0 else "")
         return sign + self.show(mid, abs(v))
 
-    def window(self, rng: Any) -> Window:
-        return resolve_range(rng, now=self.now, tz=self.tz, cal=self.model.model.calendar(None))
+    def calendar(self, mid: str | None = None) -> Calendar:
+        """The calendar of ``mid`` (default: the first metric), as the compiler resolves it,
+        so template windows and query buckets agree on retail periods (NF-04)."""
+        mid = mid or (self.metrics[0] if self.metrics else None)
+        m = self.model.model.metric(mid) if mid else None
+        return self.model.model.calendar(m.calendar if m else None)
+
+    def window(self, rng: Any, mid: str | None = None) -> Window:
+        return resolve_range(rng, now=self.now, tz=self.tz, cal=self.calendar(mid))
 
     @property
     def local_now(self) -> datetime:
@@ -383,7 +391,7 @@ def measure(
             filters=filters,
             time=TimeSpec(range=rng, grain=a.unit),
         )
-        start_a = _key_of(req.window(a).start)
+        start_a = _key_of(req.window(a, metrics[0]).start)
         for r in rows(tools.metric_query(q, purpose)):
             target = out_a if _key_of(r["period"]) == start_a else out_b
             target[tuple(r[d] for d in dims)] = r

@@ -192,3 +192,185 @@ def test_retail_grain_without_a_window_is_refused() -> None:
         model, MetricQuery(metrics=("day_count",), time=ok), opts
     ).sql.upper()
     assert sql.count("WHEN") == 6  # 3 periods, in the projection and in GROUP BY
+
+
+# -- review hardening: zones, DATE columns, boundaries, snapshots, caps, FY labels ---------
+
+ZONED = """
+semantic_model: {id: retail_zoned, version: 1}
+entities:
+  - {id: ev, table: ev, key: ev_id}
+  - {id: dd, table: dd, key: dd_id}
+  - {id: subs, table: subs, key: sub_id}
+calendars:
+  - {id: gregorian, fiscal_year_start: "04-01"}
+  - {id: nrf, fiscal_year_start: "02-01", week_start: sunday, retail_pattern: "4-5-4", retail_year_end: nearest}
+metrics:
+  - {id: ev_value, label: Event value, owner: t, type: sum, entity: ev, expression: ev.v,
+     time: {column: ev.ts, timezone: Asia/Kolkata}, calendar: nrf, unit: count}
+  - {id: day_value, label: Day value, owner: t, type: sum, entity: dd, expression: dd.v,
+     time: {column: dd.d, timezone: Asia/Kolkata, type: date}, calendar: nrf, unit: count}
+  - {id: active_subs, label: Active subscriptions, owner: t, type: count, entity: subs,
+     expression: subs.sub_id, snapshot: {valid_from: subs.started_at, valid_to: subs.ended_at},
+     time: {column: subs.started_at, timezone: Asia/Kolkata}, calendar: nrf, unit: count}
+"""
+ASKER = "America/New_York"  # west of the columns' zone: boundaries fall mid-day there
+WINDOW = AbsoluteRange(start=datetime(2025, 2, 2), end=datetime(2025, 8, 3))  # 6 periods
+
+
+def _local_period(local: datetime, starts: list[datetime]) -> date:
+    return max(s for s in starts if s <= local).date()
+
+
+@pytest.fixture(scope="module")
+def zoned(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    """Events every 7 hours with distinct weights (so a row moving across a boundary changes
+    the numbers), several exactly on a period boundary in the asker's zone; one dated row
+    per day with a distinct weight; subscriptions with staggered lifetimes."""
+    ist, ny = ZoneInfo("Asia/Kolkata"), ZoneInfo(ASKER)
+    ev, t, i = [], datetime(2025, 1, 25), 0
+    while t < datetime(2025, 8, 10):
+        ev.append((i, t, i % 97 + 1))
+        t += timedelta(hours=7)
+        i += 1
+    for b in retail_periods(2025, NRF)[:8]:  # rows exactly at the asker's period starts
+        at = b.replace(tzinfo=ny).astimezone(ist).replace(tzinfo=None)
+        ev.append((i, at, 1000))
+        i += 1
+    days = [(k, date(2025, 1, 20) + timedelta(days=k), k + 1) for k in range(220)]
+    subs = [
+        (k, datetime(2025, 1, 1) + timedelta(days=9 * k, hours=k % 24),
+         None if k % 3 == 0 else datetime(2025, 1, 1) + timedelta(days=9 * k + 40 + k))
+        for k in range(30)
+    ]  # fmt: skip
+    path = tmp_path_factory.mktemp("zoned") / "z.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("CREATE TABLE ev (ev_id INTEGER, ts TIMESTAMP, v INTEGER)")
+    con.executemany("INSERT INTO ev VALUES (?, ?, ?)", ev)
+    con.execute("CREATE TABLE dd (dd_id INTEGER, d DATE, v INTEGER)")
+    con.executemany("INSERT INTO dd VALUES (?, ?, ?)", days)
+    con.execute("CREATE TABLE subs (sub_id INTEGER, started_at TIMESTAMP, ended_at TIMESTAMP)")
+    con.executemany("INSERT INTO subs VALUES (?, ?, ?)", subs)
+    con.close()
+    return {"conn": DuckDBConnector("z", path), "ev": ev, "days": days, "subs": subs}
+
+
+def _run(zoned: dict[str, object], metric: str, grain: str = "month") -> list[tuple[str, int]]:
+    model = load_model_text(ZONED)
+    opts = CompileOptions(dialect="duckdb", timezone=ASKER,
+                          now=datetime(2025, 12, 1, tzinfo=ZoneInfo("UTC")))  # fmt: skip
+    q = MetricQuery(metrics=(metric,), time=TimeSpec(range=WINDOW, grain=grain))
+    res = zoned["conn"].execute(compile_metric_query(model, q, opts), OperationScope())  # type: ignore[attr-defined]
+    return [(str(r[0])[:10], int(r[1])) for r in res.rows]
+
+
+def test_timestamp_rows_land_in_the_period_containing_their_instant(
+    zoned: dict[str, object],
+) -> None:
+    ist, ny = ZoneInfo("Asia/Kolkata"), ZoneInfo(ASKER)
+    starts = retail_periods(2025, NRF)
+    want: dict[date, int] = {}
+    for _i, ts, v in zoned["ev"]:  # type: ignore[attr-defined]
+        local = ts.replace(tzinfo=ist).astimezone(ny).replace(tzinfo=None)
+        if WINDOW.start <= local < WINDOW.end:
+            p = _local_period(local, starts)
+            want[p] = want.get(p, 0) + v
+    got = _run(zoned, "ev_value")
+    assert got == sorted((p.isoformat(), v) for p, v in want.items())
+    assert len(got) == 6
+
+
+def test_date_rows_are_bucketed_by_their_own_date_with_no_overlap(
+    zoned: dict[str, object],
+) -> None:
+    starts = retail_periods(2025, NRF)
+    got = dict(_run(zoned, "day_value"))
+    for p0, p1 in pairwise(starts[:7]):  # each period holds exactly its own dates
+        want = sum(v for _k, d, v in zoned["days"] if p0.date() <= d < p1.date())  # type: ignore[attr-defined]
+        assert got[p0.date().isoformat()] == want, p0
+    # The asker's window ends at 00:00 New York = 09:30 IST, so the time filter keeps the
+    # partial IST day 2025-08-03; it is labelled with its own (next) period, never folded in.
+    edge = {k: v for k, v in got.items() if k not in {s.date().isoformat() for s in starts[:6]}}
+    assert edge == {"2025-08-03": next(v for _k, d, v in zoned["days"] if d == date(2025, 8, 3))}  # type: ignore[attr-defined]
+    # The period's first date is in that period, not the previous one (review finding).
+    first_day = next(v for _k, d, v in zoned["days"] if d == date(2025, 3, 2))  # type: ignore[attr-defined]
+    assert got["2025-03-02"] >= first_day
+
+
+def test_point_in_time_retail_periods_match_the_flow_buckets(
+    zoned: dict[str, object],
+) -> None:
+    ist, ny = ZoneInfo("Asia/Kolkata"), ZoneInfo(ASKER)
+    got = _run(zoned, "active_subs")
+    flow = [p for p, _v in _run(zoned, "ev_value")]
+    assert [p for p, _v in got] == flow  # same labels, so ratios line up
+    starts = retail_periods(2025, NRF)
+    for (label, value), end in zip(got, starts[1:7], strict=True):
+        as_of = end.replace(tzinfo=ny).astimezone(ist).replace(tzinfo=None)
+        alive = sum(1 for _k, a, b in zoned["subs"] if a <= as_of and (b is None or b > as_of))  # type: ignore[attr-defined]
+        assert value == alive, label
+
+
+def test_wide_or_unbounded_retail_windows_fail_fast_as_compile_errors() -> None:
+    import time
+
+    model = load_model_text(ZONED)
+    opts = CompileOptions(dialect="duckdb", timezone="UTC",
+                          now=datetime(2025, 12, 1, tzinfo=ZoneInfo("UTC")))  # fmt: skip
+    for rng in (
+        AbsoluteRange(start=datetime(1900, 1, 1), end=datetime(2200, 1, 1)),
+        AbsoluteRange(start=datetime(2020, 1, 1), end=datetime(9999, 12, 31)),
+        RelativeRange(unit="fiscal_year", count=1200),
+    ):
+        t0 = time.perf_counter()
+        with pytest.raises(CompileError) as e:
+            compile_metric_query(
+                model, MetricQuery(metrics=("ev_value",), time=TimeSpec(range=rng, grain="month")),
+                opts,
+            )  # fmt: skip
+        assert e.value.code == "IF-COMPILE-TIME", rng
+        assert time.perf_counter() - t0 < 2.0, rng
+
+
+def test_fy_labels_resolve_to_retail_years() -> None:
+    from insightflow.normalize.dates import TimeContext, find_times
+
+    retail = TimeContext(today=date(2026, 3, 1), calendar=NRF)
+    (m,) = find_times("net sales fy2023", retail)
+    assert (m.range.start, m.range.end) == (date(2023, 1, 29), date(2024, 2, 4))  # 53 weeks
+    plain = TimeContext(today=date(2026, 3, 1), fiscal_start_month=4)
+    (m2,) = find_times("net sales fy2023", plain)
+    assert (m2.range.start, m2.range.end) == (date(2023, 4, 1), date(2024, 4, 1))
+
+
+def test_agent_windows_use_the_metric_calendar_not_the_first_one(
+    zoned: dict[str, object],
+) -> None:
+    from insightflow.agent.templates import Request, measure
+
+    model = load_model_text(ZONED)  # the Gregorian calendar is listed first
+    now = datetime(2025, 4, 20, 12, tzinfo=ZoneInfo("UTC"))
+    req = Request(question="q", persona="vp", model=model, metrics=["ev_value"], dimensions=[],
+                  times=[], cues=set(), tz=ASKER, now=now, locale="en-IN", level="L6")  # fmt: skip
+    assert req.calendar().id == "nrf"
+    w = req.window(RelativeRange(unit="month", offset=-1))
+    assert (w.start, w.end) == (datetime(2025, 3, 2), datetime(2025, 4, 6))  # 5-week period
+
+    class Tools:
+        def metric_query(self, q: MetricQuery, purpose: str) -> object:
+            opts = CompileOptions(dialect="duckdb", timezone=ASKER, now=now)
+            cq = compile_metric_query(model, q, opts)
+            res = zoned["conn"].execute(cq, OperationScope())  # type: ignore[attr-defined]
+            names = [c.name for c in cq.output]
+
+            class R:
+                def records(self) -> list[dict[str, object]]:
+                    return [dict(zip(names, r, strict=True)) for r in res.rows]
+
+            return R()
+
+    a, b = RelativeRange(unit="month", offset=-2), RelativeRange(unit="month", offset=-1)
+    out_a, out_b = measure(req, Tools(), ("ev_value",), (), a, b)  # type: ignore[arg-type]
+    by_period = dict(_run(zoned, "ev_value"))
+    assert out_a[()]["ev_value"] == by_period["2025-02-02"]
+    assert out_b[()]["ev_value"] == by_period["2025-03-02"]

@@ -151,4 +151,4 @@ class DocumentService:
         self, tenant_id: str, question: str, access: Access, **kw: Any
     ) -> tuple[Retrieval, RagAnswer]:
         r = retrieve(self.store, tenant_id, question, access, **kw)
-        return r, compose(r, self.store, tenant_id, access)
+        return r, compose(r, self.store, tenant_id, access, question)

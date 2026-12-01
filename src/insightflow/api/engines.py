@@ -71,7 +71,39 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
     if docs is None:
         return svc._simple(p, "unsupported", "rag", "No document index is configured.")
     question = p.question.text if p.question else ""
+    # U-03: the retrieval is an IR Retrieve node like any other plan (closed schema), built
+    # first and then executed: its query text and collections are what the search uses.
+    from dataclasses import replace as _replace
+    from typing import get_args
+
+    from insightflow.ir.nodes import Collection, Retrieve
+
+    readable = [
+        c
+        for c in get_args(Collection)
+        if "*" in p.decision.collections or c in p.decision.collections
+    ]
+    rdoc = (
+        IRDocument(
+            root="n1",
+            nodes={
+                "n1": Retrieve(
+                    query_text=(p.question.text if p.question else "document question")[:512],
+                    collections=tuple(readable[:8]),
+                )
+            },
+        )
+        if readable
+        else None
+    )
+    if rdoc is not None:
+        p.route = _replace(p.route, document=rdoc)
     access = access_for(p.decision, p.ctx.roles)
+    if rdoc is not None:
+        node = rdoc.nodes["n1"]
+        assert isinstance(node, Retrieve)
+        question = node.query_text
+        access = _replace(access, collections=frozenset(node.collections))
     retrieval, ans = docs.answer(p.ctx.tenant_id, question, access)
     if ans.abstain_reason:
         return svc._simple(
@@ -100,32 +132,6 @@ def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:
         0.75 * max(0.5, retrieval.top.coverage if retrieval.top else 0.5),
         ["answer quotes documents; nothing was computed"],
     )
-    # U-03: the retrieval is an IR Retrieve node like any other plan (closed schema).
-    from dataclasses import replace as _replace
-    from typing import get_args
-
-    from insightflow.ir.nodes import Collection, Retrieve
-
-    readable = [
-        c
-        for c in get_args(Collection)
-        if "*" in p.decision.collections or c in p.decision.collections
-    ]
-    rdoc = (
-        IRDocument(
-            root="n1",
-            nodes={
-                "n1": Retrieve(
-                    query_text=(p.question.text if p.question else "document question")[:512],
-                    collections=tuple(readable[:8]),
-                )
-            },
-        )
-        if readable
-        else None
-    )
-    if rdoc is not None:
-        p.route = _replace(p.route, document=rdoc)
     resp = AskResponse(
         request_id=p.request_id,
         status="answered",

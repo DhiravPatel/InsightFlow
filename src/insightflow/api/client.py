@@ -71,8 +71,8 @@ from insightflow.rag.service import DocumentService, SyncReport
 from insightflow.rag.store import DocumentStore
 from insightflow.semantic.lint import ResolvedModel
 from insightflow.semantic.loader import load_model_text, parse_model
-from insightflow.semantic.model import Metric
-from insightflow.valueindex.index import ValueIndex
+from insightflow.semantic.model import Metric, versioned_definition
+from insightflow.valueindex.index import ValueIndex, ValueIndexError
 from insightflow.verify.metric_tests import (
     GoldenOutcome,
     certify,
@@ -500,13 +500,9 @@ class InsightFlow:
             recorded: dict[str, dict[str, Any]] = {}
             for m in resolved.model.metrics:
                 b = base.get(m.id)
-                definition = (b if b is not None and b.version == m.version else m).model_dump(
-                    mode="json"
+                definition = versioned_definition(
+                    b if b is not None and b.version == m.version else m
                 )
-                # Fields added after release are left out while unset, so definitions
-                # recorded before them keep the same hash (no spurious version conflicts).
-                if definition.get("tax_treatment") is None:
-                    definition.pop("tax_treatment", None)
                 recorded[m.id] = definition
                 store.record_metric_version(ctx.tenant_id, m.id, m.version, definition, m.owner)
             self._definitions[ctx.tenant_id] = recorded
@@ -1227,6 +1223,7 @@ class InsightFlow:
             dialect=conn.capabilities().dialect, timezone="UTC", now=datetime.now(UTC)
         )
         built: dict[str, tuple[int, bool]] = {}
+        skipped_aliases: list[str] = []
         assert self._values is not None
         for d in model.model.dimensions:
             if (
@@ -1242,23 +1239,38 @@ class InsightFlow:
             )
             rows = list(res.rows)
             truncated = len(rows) > limit or res.truncated
-            n = self._values.replace_dimension(
-                ctx.tenant_id, d.id, [(r[0], r[1], r[2]) for r in rows[:limit]], truncated=truncated
-            )
-            present = {r[0] for r in rows}
-            for raw, display in d.values_alias.items():  # model-declared aliases (VI-06)
-                if raw in present:
+            kept = [(r[0], r[1], r[2]) for r in rows[:limit]]
+            # What is actually indexed: str() of the kept rows (replace_dimension's form).
+            present = {str(r[0]) for r in kept if r[0] is not None}
+            # TX-03: a declared value with no rows (no wallet payments yet) is still a value of
+            # the dimension, so "paid by wallet" filters to nothing instead of being dropped.
+            for raw in d.value_synonyms:
+                if raw not in present:
+                    kept.append((raw, raw, 0))
+                    present.add(raw)
+            n = self._values.replace_dimension(ctx.tenant_id, d.id, kept, truncated=truncated)
+            declared = [(display, str(raw)) for raw, display in d.values_alias.items()] + [
+                (w, raw) for raw, words in d.value_synonyms.items() for w in words
+            ]  # model-declared aliases (VI-06, TX-03)
+            for alias, raw in declared:
+                if raw not in present:
+                    continue
+                try:  # an owner's alias fix for the same word wins over the model's default
                     self._values.set_alias(
-                        ctx.tenant_id, d.id, display, raw, actor=f"model:{ctx.user_id}"
-                    )
-            for raw, words in d.value_synonyms.items():  # TX-03 alias tables
-                if raw in present:
-                    for w in words:
-                        self._values.set_alias(
-                            ctx.tenant_id, d.id, w, raw, actor=f"model:{ctx.user_id}"
-                        )
+                        ctx.tenant_id, d.id, alias, raw, actor=f"model:{ctx.user_id}",
+                        keep_owner=True,
+                    )  # fmt: skip
+                except ValueIndexError as exc:
+                    skipped_aliases.append(f"{d.id}:{alias}: {exc}")
             built[d.id] = (n, truncated)
-        self._audit_event(ctx, "value_index.build", "ok", {"dimensions": sorted(built)})
+        if skipped_aliases:
+            log.warning("value index: aliases not applied: %s", "; ".join(skipped_aliases))
+        self._audit_event(
+            ctx,
+            "value_index.build",
+            "ok",
+            {"dimensions": sorted(built), "aliases_skipped": len(skipped_aliases)},
+        )
         return built
 
     def set_value_alias(self, ctx: UserContext, dimension: str, alias: str, value: str) -> int:

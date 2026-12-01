@@ -378,12 +378,28 @@ def _cmd_peers(args: argparse.Namespace) -> int:
 
 def _cmd_eval_private(args: argparse.Namespace) -> int:
     """EV-06: adopter cases on the adopter's own host; the report stays local (0600)."""
-    from datetime import datetime
+    from datetime import date, datetime
 
+    from insightflow.api.client import InsightFlow
+    from insightflow.config.loader import load_config
     from insightflow.errors import InsightFlowError
     from insightflow.eval import private
 
-    with _client(args) as client:
+    now: datetime | date | None = None
+    if args.now:
+        try:  # "2026-11-01" or "2026-11-01T09:00" are read in each case principal's zone
+            now = datetime.fromisoformat(args.now) if "T" in args.now or " " in args.now else (
+                date.fromisoformat(args.now)
+            )  # fmt: skip
+        except ValueError:
+            print(f"error: --now {args.now!r} is not an ISO date or time", file=sys.stderr)
+            return EXIT_FAIL
+    # The run never touches the live answer cache: a running app may hold its lock, and the
+    # sandbox turns the cache off anyway. Only the config and a store backup are needed.
+    loaded = load_config(args.config)
+    doc = loaded.config.model_dump(mode="json")
+    doc["cache"]["max_mb"] = 0
+    with InsightFlow.from_mapping({"insightflow": doc}, base_dir=loaded.base_dir).open() as client:
         base = client.config.base_dir or Path.cwd()
         cases = Path(args.dir) if args.dir else base / "insightflow" / "eval"
         out = Path(args.out) if args.out else base / ".insightflow" / "eval-private"
@@ -393,7 +409,7 @@ def _cmd_eval_private(args: argparse.Namespace) -> int:
                 cases,
                 out,
                 baseline=Path(args.baseline) if args.baseline else None,
-                now=datetime.fromisoformat(args.now) if args.now else None,
+                now=now,
             )
         except InsightFlowError as exc:
             print(f"error: {exc.detail}", file=sys.stderr)

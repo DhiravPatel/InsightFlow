@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from insightflow.ir.nodes import AbsoluteRange, RelativeRange
+from insightflow.semantic.calendar import retail_year_start
+from insightflow.semantic.model import Calendar
 
 _UNIT_WORDS = {
     "day": "day",
@@ -35,7 +37,12 @@ _UNIT_WORDS = {
 _MONTHS = {name.lower(): i for i, name in enumerate(calendar.month_name) if name} | {
     name.lower(): i for i, name in enumerate(calendar.month_abbr) if name
 }
-_FUTURE = re.compile(r"\b(hoga|hogi|honge|karenge|karega|aayega|ayega|will|tomorrow|kal\s+tak)\b")
+_FUTURE = re.compile(
+    r"\b(hoga|hogi|honge|karenge|karega|aayega|ayega|will|tomorrow|kal\s+tak)\b"
+    # Hindi future tense on common verb stems: "kharidenge", "badlegi", "chhodega" (ACC-M25).
+    r"|\b(kar|ho|aa|aay|ja|jaay|de|le|kharid|bech|bik|badl|badh|ghat|gir|mil|chal|ban|ruk"
+    r"|chhod|lag|dikh|pahunch|bhej|nikl|jeet|haar|sign kar)(ega|egi|enge|engi|oge|unga|ungi)\b"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +60,7 @@ class TimeContext:
     fiscal_default: bool = False  # persona finance: "this year" means fiscal year (LG-02)
     fiscal_start_month: int = 4
     day_first: bool = True  # en-IN default (NF-03)
+    calendar: Calendar | None = None  # NF-04: a retail calendar gives FY labels 52/53 weeks
 
 
 def _rel(
@@ -166,8 +174,15 @@ def find_times(text: str, ctx: TimeContext) -> list[TimeMatch]:
             )
     for m in _FY_LABEL.finditer(text):
         y = int(m.group(1))
-        start = date(y, ctx.fiscal_start_month, 1)
-        end = date(y + 1, ctx.fiscal_start_month, 1)
+        if ctx.calendar is not None and ctx.calendar.retail_pattern is not None:
+            try:  # retail years are named after the calendar year they start in
+                start = retail_year_start(y, ctx.calendar).date()
+                end = retail_year_start(y + 1, ctx.calendar).date()
+            except (OverflowError, ValueError):
+                continue
+        else:
+            start = date(y, ctx.fiscal_start_month, 1)
+            end = date(y + 1, ctx.fiscal_start_month, 1)
         add(m.start(), m.end(), AbsoluteRange(start=start, end=end, phrase=m.group(0)))
     for m in _LAST_N.finditer(text):
         n, unit = int(m.group(1)), _UNIT_WORDS[m.group(2)]

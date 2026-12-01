@@ -129,7 +129,12 @@ def _headline(s: dict[str, Any]) -> list[tuple[str, str, str]]:
             "ACC-T06 confident-wrong (out-of-fold calibration)",
             f"{t06['confident_wrong']}/{t06['answered']}"
             if t06.get("calibrated_answers")
-            else "not measurable: no answer could be calibrated (too few wrong answers to fit)",
+            else (
+                "not measurable out of fold: too few wrong answers to fit each fold "
+                f"({t06.get('wrong_answers', '?')} wrong of {t06['answered']} answered); "
+                f"in-sample (optimistic): {t06.get('in_sample_confident_wrong', '?')}"
+                f"/{t06.get('in_sample_calibrated', '?')}"
+            ),
             TARGETS["ACC-T06_confident_wrong"],
         ),
         (
@@ -157,10 +162,31 @@ def _headline(s: dict[str, Any]) -> list[tuple[str, str, str]]:
             str(s["ACC-T12_scope_violations"]),
             TARGETS["ACC-T12_scope_violations"],
         ),
+        (
+            "ACC-M01 table SQL on certified-metric questions",
+            str(s.get("ACC-M01_table_sql_on_certified", "not measured")),
+            "0",
+        ),
+        (
+            "ACC-M25 phrasing parity (paired cases, largest language gap)",
+            _parity_text(s.get("ACC-M25_paraphrase_parity")),
+            "equal accuracy across phrasing",
+        ),
         ("IR slot accuracy (all scored slots)", _pct(s["slot_accuracy"]), ""),
         ("Chart shape accuracy", _pct(s["chart_accuracy"]), ""),
         ("Paid calls", str(s["cost"]["paid_calls"]), "0 (EV-07)"),
     ]
+
+
+def _parity_text(p: dict[str, Any] | None) -> str:
+    if not p:
+        return "not measured"
+    per = ", ".join(f"{lang} {_pct(a)}" for lang, a in sorted(p["accuracy"].items()))
+    repo = p["repo_phrasings"]
+    return (
+        f"{p['paired_cases']}/{p['cases']} cases in every language; {per}; gap "
+        f"{p['max_gap_pts']} pts; repo-written phrasings {_pct(repo)}"
+    )
 
 
 def to_markdown(doc: dict[str, Any]) -> str:

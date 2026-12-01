@@ -142,7 +142,8 @@ def decide(
             "level",
             reason_code="out_of_scope",
             message="This question cannot be answered from your business data "
-            "(it is about the future, a hypothetical, a cause, or outside data).",
+            "(it is about the future, a hypothetical, a cause, feelings or actions the data "
+            "does not record, or outside data).",
         )
     if s.s_cache:
         return done("R4", "cache", "answered", "s_cache", document=u.document)

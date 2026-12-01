@@ -330,6 +330,16 @@ class Normalizer:
             if w:
                 self._by_len.setdefault(len(w), []).append(w)
 
+    def canonical(self, term: str) -> str:
+        """``term`` in the form questions take after normalization (tokens split from
+        punctuation, dictionary rewrites applied, no spelling correction), so a model label
+        such as "Days to close (won deals)" or a synonym such as "kitne bike" matches the
+        normalized question (ACC-M01, ACC-M25)."""
+        text = " ".join(_TOKEN_RE.findall(unicodedata.normalize("NFKC", term).lower()))
+        if self._repl_re is not None:
+            text = self._repl_re.sub(lambda m: self.lexicon.replacements[m.group(1)], text)
+        return text
+
     def _correct(self, token: str) -> tuple[str, Correction | None]:
         if token in self.vocabulary or not token.isalpha() or len(token) < 5:
             return token, None

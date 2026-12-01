@@ -102,6 +102,33 @@ def _retail_starts(unit: str, year: int, cal: Calendar) -> list[datetime]:
     return [p[0]]
 
 
+def retail_bounds(
+    unit: str, start: datetime, end: datetime, cal: Calendar, *, limit: int
+) -> list[tuple[datetime, datetime]]:
+    """[start, end) of each retail period of ``unit`` overlapping [start, end), walking whole
+    years (one ``retail_periods`` call per year). Raises ``ValueError`` past ``limit`` periods
+    or outside the representable date range, before doing unbounded work."""
+    try:
+        y = retail_year_of(start, cal)
+        starts = [s for s in _retail_starts(unit, y, cal) if s <= start]
+        cur = starts[-1] if starts else retail_year_start(y, cal)
+        out: list[tuple[datetime, datetime]] = []
+        while cur < end:
+            nxt_year = [s for s in _retail_starts(unit, y, cal) if s > cur]
+            if not nxt_year:
+                y += 1
+                nxt = retail_year_start(y, cal)
+            else:
+                nxt = nxt_year[0]
+            out.append((cur, nxt))
+            if len(out) > limit:
+                raise ValueError(f"more than {limit} retail periods in the window")
+            cur = nxt
+        return out
+    except OverflowError as e:
+        raise ValueError("the window is outside the supported calendar range") from e
+
+
 def period_start(dt: datetime, unit: PeriodUnit, cal: Calendar) -> datetime:
     if is_retail(unit, cal):
         y = retail_year_of(dt, cal)

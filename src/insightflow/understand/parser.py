@@ -11,7 +11,7 @@ P28 are recognized for routing (their engines are later milestones); P32/P33/P37
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal
@@ -65,6 +65,45 @@ _CUES: dict[str, re.Pattern[str]] = {
     "bottom": re.compile(r"\b(bottom|lowest|worst|least|minimum)\b"),
     "breakdown": re.compile(r"\b(by|per|wise|across|each|every|split by|breakdown)\b"),
 }
+# "What does the Sales playbook say about ...", "according to the targets document, ...":
+# the question asks what a document says, so it is a document question even when it names a
+# metric (IF-SYS-099; the hybrid "which reps breached the limit in our policy" is not).
+_DOC_NOUNS = (
+    r"(?:sop|sops|policy|policies|playbook|sla|manual|agreement|contract|charter|matrix|plan"
+    r"|notes|note|okrs|okr|standard|annexure|handbook|guidelines?|document|doc|memo|circular"
+    r"|notice|targets)"
+)
+_DOC_ASK = re.compile(
+    r"\bwhat (?:does|do) (?:the |our )?[a-z0-9&'\- ]{2,80}? (?:say|state|mention)\b"
+    r"|\b(?:according to|as per|per) (?:the |our )[a-z0-9&'\- ]{0,60}?\b" + _DOC_NOUNS + r"\b"
+    r"|\bin the [a-z0-9&'\- ]{0,60}?\b(?:sop|policy|playbook|manual|charter|notes|okrs"
+    r"|annexure|handbook|guidelines?|memo|circular)\b"
+)
+# "According to the targets document, what is ...": the attribution form is a document
+# question only when it asks something ("net sales as per the discount policy last month"
+# asks for data qualified by a document: a hybrid, L8).
+_DOC_SAYS = re.compile(
+    r"\bwhat (?:does|do) (?:the |our )?[a-z0-9&'\- ]{2,80}? (?:say|state|mention)\b"
+)
+_ASKS = re.compile(
+    r"\b(what|who|whom|when|where|how|which|why|is|are|can|may|does|do|should|kya|kaun|kab"
+    r"|kaise)\b"
+)
+_DOC_HYBRID = re.compile(
+    r"\b(breach\w*|violat\w*|cross\w*|exceed\w*|over the limit|above the limit"
+    r"|below the (floor|limit)|which \w+ (are|were|have|had|did|is|was))\b"
+)
+# What business data does not record: how people feel, and what they did not do (LV-01, L0).
+# Applied only to words outside the model's own vocabulary ("loyalty member sales" and
+# "complaints" are metrics in some packs).
+_UNRECORDED = re.compile(
+    r"\b(happy|happier|happiest|unhappy|happiness|loyal|disloyal|mood|feel|feels|feeling"
+    r"|sentiment|walk\w* (past|by)|without (entering|coming in|stepping in)"
+    r"|did ?n[o']?t (complain|leave a review|review|say|mention)"
+    # Hinglish: khush / naraz / gussa; "bina andar aaye", "complain nahi kiya", "likha nahi".
+    r"|khush|naraz|naaraz|gussa|gusse|dukhi|udaas|bina (andar )?aaye"
+    r"|(complain|review|shikayat) nahi (kiya|ki|kari|diya|di)|(nahi likha|likha nahi))\b"
+)
 _CHANGE = re.compile(
     r"\b(drop\w*|fell|fall\w*|rise|rose|risen|increase\w*|decrease\w*|declin\w*|grew|grow\w*"
     r"|change\w*|go(ne)? (up|down)|went (up|down)|kam|zyada|badh\w*|ghat\w*)\b"
@@ -92,6 +131,7 @@ _PERSONA_TIME: dict[str, RelativeRange | None] = {
 
 class _NoMetric:
     persona_default: tuple[str, ...] = ()
+    preferred_by: tuple[str, ...] = ()
 
 
 _NO_METRIC = _NoMetric()
@@ -158,16 +198,28 @@ _PHRASE_END = frozenset(
 _POSTFIX_NEGATIONS = frozenset({"chhodke", "chhodkar", "chhod", "siwa", "siwaay", "alawa", "bina"})
 
 
+#: Longest vocabulary term considered, in tokens (labels like "days to close ( won deals )").
+MAX_TERM_TOKENS = 8
+
+
 class Tier0Parser:
-    def __init__(self, model: ResolvedModel) -> None:
+    def __init__(self, model: ResolvedModel, canonical: Callable[[str], str] | None = None) -> None:
+        """``canonical``: the normalizer's question form of a term (``Normalizer.canonical``),
+        so vocabulary is indexed the way questions are read."""
         self.model = model
         self.vocab = dict(model.vocabulary)
         self.ambiguous = dict(model.clarification_rules)
         # "first-time buyers" and "first time buyers" are one term.
         for k, v in list(self.vocab.items()):
             self.vocab.setdefault(k.replace("-", " "), v)
+            if canonical is not None:
+                self.vocab.setdefault(canonical(k), v)
         for k, opts in list(self.ambiguous.items()):
             self.ambiguous.setdefault(k.replace("-", " "), opts)
+            if canonical is not None:
+                self.ambiguous.setdefault(canonical(k), opts)
+        longest = max((len(k.split()) for k in (*self.vocab, *self.ambiguous)), default=4)
+        self._max_n = min(max(4, longest), MAX_TERM_TOKENS)
 
     def _label(self, any_id: str) -> str:
         m = self.model.model.metric(any_id)
@@ -181,7 +233,7 @@ class Tier0Parser:
         self._ends: dict[int, int] = {}
         hits: dict[int, tuple[str, list[str]]] = {}
         used: set[int] = set()
-        for a, b, text in _ngrams(tokens):
+        for a, b, text in _ngrams(tokens, self._max_n):
             if set(range(a, b)) & used:
                 continue
             term = normalize_term(text)
@@ -249,7 +301,10 @@ class Tier0Parser:
         tenant_id: str = "",
         allowed_keys: Mapping[str, frozenset[Any]] | None = None,
         known_words: frozenset[str] = frozenset(),
+        choose_metric: str | None = None,
     ) -> Understanding:
+        """``choose_metric``: read an ambiguous metric term as this metric (ACC-M17 candidates
+        and answered clarifications); ignored when it is not one of the term's readings."""
         text = q.text
         cues = {name for name, rx in _CUES.items() if rx.search(text)}
         if q.future:
@@ -262,6 +317,19 @@ class Tier0Parser:
         ):
             u.level = "L0"
             return u
+        # A document question: "what does the X say" always goes to retrieval. The attribution
+        # form ("according to the X, what ...") only marks the document cue, so a named metric
+        # still makes the data-and-document hybrid (L8); it goes to retrieval when the metric
+        # wording would otherwise need a clarification.
+        doc_asked = False
+        if not _DOC_HYBRID.search(text):
+            if _DOC_SAYS.search(text) and _DOC_ASK.search(text):
+                u.cues = cues | {"doc"}
+                u.level = "L1"
+                return u
+            if _DOC_ASK.search(text) and _ASKS.search(text):
+                cues.add("doc")
+                doc_asked = True
         if "definition" in cues:
             m = _CUES["definition"].search(text)
             raw = (
@@ -321,9 +389,19 @@ class Tier0Parser:
         if in_terms:
             rest = " ".join(t for i, t in enumerate(tokens) if i not in in_terms)
             for name in ("growth", "trend", "compare", "projection", "on_track", "doc", "why"):
+                if name == "doc" and doc_asked:
+                    continue  # named a document: not a cue word inside a metric name
                 if name in cues and not _CUES[name].search(rest):
                     cues.discard(name)
             u.cues = cues
+
+        for mt in _UNRECORDED.finditer(text):
+            first = len(text[: mt.start()].split())
+            span = set(range(first, first + len(mt.group(0).split())))
+            if not span & in_terms:  # not part of a metric, dimension or member name
+                u.level = "L0"
+                u.cues = cues | {"unrecorded"}
+                return u
 
         def outside_metric(rx: re.Pattern[str]) -> re.Match[str] | None:
             """First match of ``rx`` that is not part of a metric's name ("over 90 days")."""
@@ -360,8 +438,13 @@ class Tier0Parser:
                     m
                     for m in visible
                     if persona in (self.model.model.metric(m) or _NO_METRIC).persona_default
+                    or persona in (self.model.model.metric(m) or _NO_METRIC).preferred_by
                 ]
-                if len(preferred) == 1:
+                if choose_metric in visible:
+                    assert choose_metric is not None
+                    metrics.append(choose_metric)
+                    u.assumptions.append(f"'{tokens[pos]}' read as {self._label(choose_metric)}")
+                elif len(preferred) == 1:
                     metrics.append(preferred[0])
                     u.assumptions.append(
                         f"'{tokens[pos]}' read as {self._label(preferred[0])} "
@@ -386,6 +469,11 @@ class Tier0Parser:
         if u.unmodelled:  # never answer a nearby metric in place of the one asked about
             u.unknown_terms.extend(u.unmodelled)
             u.metrics, u.metric_confidence = [], 0.0
+            return u
+        if doc_asked and (ambiguous_metric or not metrics):
+            # The document answers it: no metric to pick and no member names to look up.
+            u.cues = cues
+            u.level = "L1"
             return u
         if ambiguous_metric:
             u.clarification = Clarification(
@@ -526,7 +614,7 @@ class Tier0Parser:
             lo = len(text[: n.start].split())
             consumed |= set(range(lo, lo + len(n.text.split())))
         for i, tok in enumerate(tokens):
-            known = tok in known_words or (tok.endswith("s") and tok[:-1] in known_words)
+            known = tok in known_words or _singular(tok) in known_words  # "entities"
             if i in consumed or not tok.isalpha() or len(tok) < 4 or known:
                 continue
             options = (

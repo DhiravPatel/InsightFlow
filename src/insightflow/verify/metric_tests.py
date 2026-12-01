@@ -33,7 +33,7 @@ from insightflow.ir.nodes import (
     TypedLiteral,
 )
 from insightflow.semantic.lint import MIN_GOLDEN_TESTS, ResolvedModel
-from insightflow.semantic.model import GoldenTest, Metric
+from insightflow.semantic.model import GoldenTest, Metric, versioned_definition
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +177,7 @@ def record_outcomes(
     """``definitions`` (metric id -> versioned definition) overrides the resolved model's own,
     so vocabulary-only fixes (synonyms) are not mistaken for definition changes (ADR-051)."""
     for metric in model.model.metrics:
-        definition = (definitions or {}).get(metric.id) or metric.model_dump(mode="json")
+        definition = (definitions or {}).get(metric.id) or versioned_definition(metric)
         store.record_metric_version(
             tenant_id, metric.id, metric.version, dict(definition), metric.owner
         )

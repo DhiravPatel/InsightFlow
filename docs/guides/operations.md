@@ -103,10 +103,19 @@ connectors:
 
 - **Views:** each file becomes a view named after the file, and a folder of Parquet files
   becomes one partitioned view. Files are read in place; nothing is imported.
-- **Sealed engine:** it can read only this folder. Other paths on disk, `http(s)://` and
-  extension installs are refused.
-- **Cache freshness:** replacing a file changes the data version, so cached answers for it
-  are not reused.
+- **Sealed engine:** it can read only this folder and runs only single `SELECT`
+  statements. Other paths on disk, `http(s)://`, extension installs and writes (`COPY`,
+  `ATTACH`, `EXPORT`) are refused.
+- **What is not served:** symbolic links, names containing `* ? [ ] { }`, files under
+  `_*` or `.*` folders inside a dataset (Spark `_temporary`, `_delta_log`), and two files
+  that would share a view name (`orders.csv` and `orders.parquet`: rename one). A
+  partitioned dataset is refused when the folder path above it holds `key=value`
+  segments. `insightflow connect` lists every skipped file and the reason.
+- **Types:** CSV column types come from a full scan of each file, done when the source opens
+  and again when the file changes.
+- **Cache freshness:** replacing, adding, removing or renaming a file, or a partition
+  folder, changes the data version, so cached answers for it are not reused. The views
+  pick up new partitions on the next question.
 - **Least privilege:** make the folder read-only for the InsightFlow user; `insightflow
   connect` warns when it is writable.
 
@@ -115,8 +124,12 @@ connectors:
 `insightflow eval private --config insightflow.yaml` runs your own golden questions from
 `insightflow/eval/*.yaml` against your sources. It works on a copy of the metadata store,
 with the cache off. The report is `.insightflow/eval-private/report.md`, readable only by
-you. To catch regressions, keep the last `outcomes.json` and pass it as `--baseline`; the
-command exits 2 when a case that passed now fails. Run it after model or policy changes.
+you. To catch regressions, pass a previous `outcomes.json` as `--baseline`; the report's
+own `outcomes.json` works too, because a regression stays one until the case passes again.
+The command exits 2 on regressions and 1 if the baseline is missing or not an outcomes
+file. A pinned `now` without an offset (`--now 2026-11-01`) is read in each case
+principal's timezone. The run never opens the live answer cache, so it is safe next to a
+running app. Run it after model or policy changes.
 
 ## Source outages and slow queries
 

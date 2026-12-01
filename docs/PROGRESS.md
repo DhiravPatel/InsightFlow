@@ -1,6 +1,227 @@
 # Progress
 
-## Current state: Phase 13 (M23, dashboards, peer benchmarks and warm-up) complete, awaiting review. Nothing committed: the user commits.
+## Current state: Phase 15 (M25, accuracy program) complete, awaiting review. The user commits.
+
+Date: 2026-12-01. Same host. The M24 review hardening (Phase 14 entry below) is also still
+uncommitted.
+- **Unchanged:** the response schema and IR schema (`make contract-check` OK). No new
+  dependencies.
+- **Semantic model (additive):** an optional `clarification_policy`.
+- **Packs:** each gains `paraphrases.yaml` (repo-written Hinglish phrasings).
+
+### How the phase was run
+
+Every failing corpus case was listed per measure and grouped by cause before anything was
+changed (`docs/eval/phase15-golden-report.md` is the result).
+
+| Cause found | Fix | Measure |
+|---|---|---|
+| "What does the Sales playbook say about …?" answered with a metric, or clarified | Document-question cue; "what does X say" always goes to documents | ACC-T10 |
+| Neighbouring sections and other documents cited beside the answering one | Cite only a named document; further passages only if their heading matches as well | ACC-T10 |
+| "Is employee 1043 happy?" denied; "walked past without entering" clarified | Feelings and unrecorded actions abstain, except words in the model's vocabulary | ACC-T08 |
+| ", tier" partially matched Tier A/B/C; "legal entities" unknown; "ignore my store filter" read as a value | Value spans never edge on punctuation; plural dimension words; content-free escape wording removed | ACC-T07 |
+| "Days to close (won deals)" and the synonym "kitne bike" never matched, so a certified metric went to table SQL | Vocabulary indexed in question form; terms up to 8 tokens | ACC-M01 |
+| 96 corpus cases with only "(same intent in Hinglish)" | Repo-written phrasings (labelled `origin: repo`); Hindi future tense; Hinglish scope escape | ACC-M25 |
+
+### Measured results (this machine, 2026-12-01; 12 packs, seed 42, tiny; models disabled)
+
+| Measure | Before (M24) | Now | Target |
+|---|---|---|---|
+| ACC-T10 citation precision | 82.0% (64/78) | **98.8% (83/84)**; first citation 68/68 | ≥ 98% |
+| ACC-T08 abstention recall, L0 | 89.6% (43/48) | **100% (96/96)**, now incl. Hinglish | ≥ 98% |
+| ACC-T07 clarification precision | 85.3% (58/68) | **100% (58/58)** | ≥ 80% |
+| ACC-T09 route accuracy | 95.1% (2923/3074) | 95.7% (3032/3170) | ≥ 97%: **not met** |
+| ACC-T01 LLM-off accuracy, L1-L5 | 93.4% (2364/2530) | 94.4% (2433/2578) | ≥ 70% |
+| ACC-T05 hybrid, L8 | 96.9% | 97.9% (94/96) | ≥ 90% |
+| ACC-M01 table SQL on certified-metric questions | not measured | 0 | 0 |
+| ACC-M25 paired en / hinglish | not measured | 94.8% / 94.6% (gap 0.2 pts, 1585 paired cases); repo phrasings 96/96 | equal |
+| ACC-T06 confident-wrong | 0.36% (10/2770) out of fold | **not measurable out of fold**: 17 wrong of 2780 answered, fewer than 10 per fold to fit; in-sample (optimistic) 3/2304 | ≤ 0.5% |
+| EV-05 regressions vs baseline | — | **none**; 124 newly passing cases locked into the baseline, none lost | 0 |
+
+**Gates:**
+- **Python suite:** `make test-offline` **1407 passed**, 0 failed, 3 errors (the pnpm store, see
+  "Known failures"), 8 min 55 s.
+- **Phase 15 tests:** `tests/integration/test_accuracy_program.py`, 17 tests.
+- **Lint and types:** ruff, format and `mypy --strict` (177 files) clean.
+- **Contract:** `make contract-check` OK.
+- **Licences:** 92 allowed.
+- **Zero cost:** `make doctor` PASS.
+- **Not run:** `make ts-licences` and the TypeScript offline suites (pnpm store).
+
+### Honesty notes
+
+- **Route accuracy is still below target.**
+  - About 120 misses are Part XVII combinations that the compiler refuses on every source:
+    fan-out double counting, and median metrics that are declared unsupported.
+  - 12 misses are Hinglish follow-ups whose spec first turn names no metric.
+  - They are counted as failures, not excluded (ADR-059 item 8).
+- **ACC-T06:** with so few wrong answers, the out-of-fold protocol cannot fit, and the
+  minimum of 10 wrong answers per fold was not lowered. The in-sample figure is shown beside
+  it and labelled optimistic. ACC-T06 is moved from done to partial.
+- **Result match:** it is 90.6% (2282/2518), against 91.9% (2269/2470) before. The
+  denominator grew by 48 newly scored Hinglish scope-escape cases, which are correct when
+  denied. Matches rose by 13, and no baseline case was lost.
+- **Hinglish phrasings:**
+  - The 96 Hinglish phrasings were written for this repo, not drawn from the spec.
+  - The parser changes they prompted (feeling words, Hindi future tense, Hinglish scope
+    escape) were measured on those same phrasings.
+  - The corpus was used for development, as in earlier phases.
+- **Clarify-or-guess is off by default** (ADR-059 item 4). The corpus therefore measures only
+  the default; the opt-in is covered by integration tests.
+- **Changed tests:**
+  - The eval-CLI regression-guard test needed one still-failing case. Its GC-RST-0163 now
+    passes, so it uses GC-RST-0171.
+  - No assertion was relaxed.
+
+### Known failures
+
+- **3 release-dry-run tests error:** `pnpm licenses list` fails on the damaged global pnpm
+  store. Run `pnpm install --force`, then `make ts-licences`, `make ts-test-offline` and
+  `tests/integration/test_release_dry_run.py`.
+
+### Decisions awaiting sign-off
+
+- **ADR-059 item 4:** clarify-or-guess as an owner opt-in.
+- **ADR-059 item 5:** vocabulary matched in question form (more questions now match
+  metrics).
+- **Earlier:** ADR-057 items 3, 5, 6; ADR-058 items 2, 4, 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 16:
+- pre-aggregation rewrites for fan-out breakdowns where they are meaningful (ACC-M08), and
+  portable median metrics (most of the remaining ACC-T09 gap);
+- conversation context resolution (IF-SYS-030);
+- calibration on a larger corpus so that ACC-T06 is measurable out of fold again.
+
+## Phase 14 (complete): M24, verification, India locale, file sources, with review hardening
+
+Date: 2026-12-01. Same host. M24 itself was committed as `a60243a`. This entry covers M24
+and the hardening that followed an adversarial review of it.
+- **Unchanged:** the response schema and IR schema (`make contract-check` OK). No new
+  dependencies.
+- **Semantic model schema (additive):** `Calendar.retail_pattern`/`retail_year_end`,
+  `Metric.tax_treatment`, `Metric.preferred_by`, `Dimension.value_synonyms`.
+- **Connector kind:** `files`. **CLI:** `eval private`, `init --locale`.
+
+### What Phase 14 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Architecture claims (U-02, U-03, U-05, RT-05, LG-04, ZC-03, ZC-06) | `tests/integration/test_architecture_claims.py` | Each claim is a test that can fail. See "Review hardening" for what those tests now check. |
+| Private cases (EV-06) | `eval/private.py`, `eval private` | Adopter cases run in a sandbox; the report stays local (0700/0600); exit 2 on regressions. |
+| File sources (IF-SYS-019) | `catalog/connectors/files.py` | CSV, CSV.GZ, Parquet and partitioned Parquet folders queried in place; sealed, SELECT-only. |
+| Retail calendars (NF-04) | `semantic/calendar.py`, `compile/compiler.py`, `normalize/dates.py` | 4-4-5 / 4-5-4 / 5-4-4 calendars matching the published NRF calendar for FY2022–2026. |
+| Indian tax (TX-01..04) | packs, `semantic/lint.py`, `valueindex/` | GST components, aggregator settlement, payment-mode aliases, optional TDS and e-invoice fields. |
+
+### Review hardening (ADR-058)
+
+An adversarial review gave each finding to three independent verifiers.
+- **Result:** 39 findings confirmed, 1 rejected. Six more went unverified because their
+  verifiers did not finish; checked by hand, all six were real.
+- **All 45 are fixed with tests.**
+- **Product defects:**
+  - **Retail DATE buckets:** a period's first day went into the previous period when the
+    zones differed.
+  - **Retail snapshot periods:** they disagreed with the flow buckets.
+  - **Wide retail windows:** they burned CPU or raised a raw `ValueError`.
+  - **"FY2023":** ignored the retail calendar.
+  - **Agent templates:** used the first calendar, so retail-period rows were misfiled.
+  - **Files source writes:** `COPY TO` could write into the adopter's folder.
+  - **Files source CSV typing:** decimals after row 20,480 were rounded.
+  - **Files source cache:** a watermark disabled cache invalidation.
+  - **Files source hive parsing:** `key=value` folders above the source overwrote columns.
+  - **Files source globbing:** glob characters could read other files.
+  - **Files source symlinks:** they leaked outside headers.
+  - **Files source writer files:** Spark `_temporary` output was double counted.
+  - **Files source names:** colliding names were silently dropped.
+  - **Files source missing files:** a removed file failed every ask.
+  - **GST total:** `tax_collected` was blank on bills with NULL IGST. Fixed in v2.
+  - **Payment modes:** "paid by wallet" with no wallet rows returned total sales.
+  - **Value-index rebuilds:** they overwrote owner alias fixes.
+  - **Value-index build:** one bad declared alias aborted the build.
+  - **Headline KPIs:** "aggregator revenue" preferences made GOV and settlement into
+    persona headline KPIs.
+  - **Definition hashes:** `record_outcomes` hashed fields the client path left out.
+  - **`eval private` live cache:** it opened the live answer cache. Next to a running app,
+    that renamed the live cache aside.
+  - **`eval private` baseline:** a missing baseline silently passed.
+  - **`eval private` regressions:** a regression vanished after one run.
+  - **`eval private` `now`:** a naive `now` failed every case.
+  - **`eval private` `--out`:** it chmodded an existing directory.
+  - **Scaffold:** backslashes in a DSN were corrupted.
+- **A PII leak the strengthened RT-05 test found:** a role *granted* a PII dimension had
+  its id in the closed output schema sent to the model. PII dimensions are now removed
+  from the drafter's allowed ids.
+- **Found by the full compatibility matrix:** Parquet partitions holding timestamps were
+  read as text, so time filters failed on 5 of 12 packs (75 golden tests). M24 had
+  measured only RST there. Partition types are now inferred.
+- **Test-only gaps, all closed:**
+  - **ZC-06:** the storage audit scanned 4 KB WAL headers and ended on an always-true
+    assert.
+  - **Files seal test:** it asserted a constant.
+  - **U-03:** it compared a hash with itself.
+  - **U-02:** it allowed about ₹0.03 of disagreement.
+  - **ZC-03:** it missed spawn paths and daemon threads.
+  - **TX-03:** it never checked that the filter was applied.
+  - **GST:** the identity held by construction, and IGST was 0 on every bill.
+  - **Retail fixture:** every row was at 10:00 UTC.
+
+### Measured results (this machine, 2026-12-01)
+
+| Check | Result |
+|---|---|
+| Python suite `make test-offline` | **1389 passed**, 0 failed, **3 errors**, 23 min 45 s (sandbox-exec). The 3 errors are under "Known failures". |
+| After the partition-type fix | Connectors, India semantics and semantic unit suites re-run offline: **210 passed**. |
+| Compatibility matrix `make compat` | **849/849** golden tests on each of SQLite, DuckDB, CSV folder, Parquet folder, PostgreSQL 14, PostgreSQL 18 and MySQL 9.5 (12 packs). |
+| Eval `make eval` | EV-05 no regressions against the baseline; every pack's golden tests pass (RST 111, FIN 60). |
+| Gates | See "Gates" below. |
+
+**Gates:**
+- **Lint and types:** ruff, format and `mypy --strict` on 177 files clean.
+- **Contract:** `make contract-check` OK, unchanged.
+- **Licences:** `make licences` 92 allowed.
+- **Zero cost:** `make doctor` PASS.
+- **Not run:** `make ts-licences` and the TypeScript offline suites, because the pnpm
+  store is damaged (see "Known failures").
+
+### Honesty notes
+
+- **FY labels:** "FY2023" resolves on the model's *default* calendar; the metric is not
+  known when the phrase is read. A model whose retail calendar is not listed first resolves
+  FY labels on the Gregorian one (ADR-058 item 1).
+- **Files source cost:**
+  - Each CSV is scanned in full when the source opens and after each change.
+  - Each question `stat`s the folder.
+  - The cost is not measured on large folders.
+- **Cess:** compensation cess is not modelled (TX-01 stays partial). Object stores are not
+  supported (IF-SYS-019 stays partial).
+- **Not re-run after the hardening:** the full Python suite was run before the
+  partition-type fix; only the affected suites were re-run after it.
+
+### Known failures
+
+- **3 release-dry-run tests error:** `pnpm licenses list` fails because files are missing
+  from the global pnpm store (`files/0b` was emptied and esbuild changed). The code is not
+  at fault. Run `pnpm install --force`, then re-run `make ts-licences`,
+  `make ts-test-offline` and `tests/integration/test_release_dry_run.py`.
+
+### Decisions awaiting sign-off
+
+- **ADR-057 items 3, 5, 6:** file sources, the tax semantics in the packs, and the golden
+  totals.
+- **ADR-058 item 2:** the files-source skip rules and cost.
+- **ADR-058 item 4:** the `preferred_by` semantic-model field.
+- **ADR-058 item 6:** PII dimensions are never selectable by a model.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Then choose the next phase:
+- contract additions for natural-language dashboards and peers (ADR-056);
+- the remaining deferred connectors and the vector index (ADR-031);
+- calendar-aware FY labels per metric.
+
+## Phase 13 (complete): M23, dashboards, peer benchmarks and warm-up
 
 Date: 2026-11-28. Same host. The response schema and IR schema are **unchanged**. No new
 dependencies. New:

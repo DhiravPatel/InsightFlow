@@ -151,6 +151,7 @@ class Score:
     notes: list[str] = field(default_factory=list)
     template: str | None = None
     agentic: dict[str, Any] | None = None
+    origin: str = "spec"  # the phrasing's source: Part XVII ("spec") or paraphrases.yaml
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

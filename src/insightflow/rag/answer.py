@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any
 
 from insightflow.claims.checker import extract
-from insightflow.rag.retrieve import Retrieval, Scored, _stem
+from insightflow.rag.retrieve import Retrieval, Scored, _stem, terms
 from insightflow.rag.store import Access, DocumentStore, Hit
 
 MAX_QUOTE_WORDS = 40
@@ -104,17 +104,86 @@ def describe(c: dict[str, Any]) -> str:
     )
 
 
+#: Words that name a kind of document ("the discount SOP", "the Client SLA annexure").
+DOC_NOUNS = (
+    "sop|sops|policy|policies|playbook|sla|manual|agreement|contract|charter|matrix|plan"
+    "|notes|note|okrs|okr|standard|annexure|handbook|guidelines?|document|doc|memo|circular"
+    "|notice|targets"
+)
+_NAMED = re.compile(
+    r"\bwhat (?:does|do) (?:the |our )?(?P<a>[a-z0-9&'\- ]{2,80}?) (?:say|state|mention)\b"
+    r"|\b(?:according to|as per|per|in) (?:the |our )(?P<b>[a-z0-9&'\- ]{0,60}?\b(?:"
+    + DOC_NOUNS
+    + r"))\b"
+)
+
+
+def named_document(question: str) -> list[str]:
+    """Content words of the document a question names ("according to the targets document"
+    -> ["targets"]), or [] when it names none."""
+    m = _NAMED.search(question.lower())
+    if not m:
+        return []
+    return terms(m.group("a") or m.group("b") or "")
+
+
+def _title_stems(hit: Hit) -> set[str]:
+    return {_stem(t) for t in terms(hit.title)}
+
+
+def _names(hit: Hit, words: list[str]) -> bool:
+    """The hit's document title carries most of the named words."""
+    specific = [w for w in words if w not in ("document", "doc")]
+    if not specific:
+        return False
+    title = " ".join(terms(hit.title))
+    found = sum(1 for w in specific if _stem(w) in title)
+    return found >= max(1, -(-len(specific) // 2))
+
+
+def _heading_terms(s: Scored, query_terms: tuple[str, ...]) -> int:
+    """Query terms in the passage's own section heading, not counting words of its document
+    title (every section of "Labour compliance policy" shares those)."""
+    heading = _anchor(s.hit.section).lower()
+    title = _title_stems(s.hit)
+    return sum(1 for t in query_terms if _stem(t) in heading and _stem(t) not in title)
+
+
+def select(retrieval: Retrieval, question: str = "") -> list[Scored]:
+    """ACC-T10: the passages to cite.
+
+    * A question that names a document cites only that document when it was retrieved.
+    * Further passages are kept only when nearly as relevant as the first (coverage) and, when
+      the first passage's own heading matches the question, when theirs matches as well: a
+      neighbouring section of the same document does not support the answer.
+    """
+    hits = list(retrieval.hits)
+    words = named_document(question) if question else []
+    if words:
+        named = [s for s in hits if _names(s.hit, words)]
+        if named:
+            hits = named
+    picked = hits[:MAX_QUOTES]
+    top_cov = picked[0].coverage
+    picked = [s for s in picked if s.coverage >= top_cov * 0.6]
+    top_head = _heading_terms(picked[0], retrieval.query_terms)
+    if top_head:
+        picked = [picked[0]] + [
+            s for s in picked[1:] if _heading_terms(s, retrieval.query_terms) >= top_head
+        ]
+    return picked
+
+
 def compose(
     retrieval: Retrieval,
     store: DocumentStore,
     tenant_id: str,
     access: Access,
+    question: str = "",
 ) -> RagAnswer:
     if retrieval.abstain_reason or not retrieval.hits:
         return RagAnswer("", abstain_reason=retrieval.abstain_reason or "no evidence")
-    picked: list[Scored] = list(retrieval.hits[:MAX_QUOTES])
-    top_cov = picked[0].coverage
-    picked = [s for s in picked if s.coverage >= top_cov * 0.6]
+    picked = select(retrieval, question)
     out = RagAnswer("")
     lines = []
     for n, s in enumerate(picked, start=1):

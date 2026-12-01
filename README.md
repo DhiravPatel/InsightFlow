@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 14 (M24: architecture claims verified by tests, private adopter cases, CSV/Parquet folder sources, retail 4-4-5 calendars, Indian GST and aggregator settlement semantics).**
+**Status: Phase 15 (M25: accuracy program — document routing and citation precision, abstention on what the data does not record, clarify-or-guess, semantic layer first, Hinglish parity).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -31,6 +31,22 @@ Phase 4 adds:
   They draft IR only: closed schema, values grounded through the value index, at most two
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
+
+Phase 15 raises measured accuracy on the 12-pack golden corpus (no model enabled):
+
+- **Document questions** ("What does the Sales playbook say about …?") go to the documents,
+  and answers cite only the named document and the section that answers: citation precision
+  98.8%.
+- **What the data does not record** (how people feel, what they did not do) is abstained
+  rather than denied or clarified: 100% on 96 unanswerable cases, English and Hinglish.
+- **Fewer needless questions back:** no clarification from punctuation, plural dimension
+  words or scope-escape wording (100% clarification precision).
+- **Clarify-or-guess** (opt-in, `clarification_policy`): an ambiguous term is answered only
+  when every reading agrees within the owner's tolerance, with the alternatives named.
+- **Semantic layer first:** a certified metric's label or synonym is never answered by table
+  SQL, now tested across packs.
+- **Hinglish parity:** every corpus case is asked in English and Hinglish; the accuracy gap
+  is 0.2 points.
 
 Phase 14 verifies the architecture and completes the India context:
 

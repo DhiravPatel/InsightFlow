@@ -58,6 +58,7 @@ from insightflow.errors import (
     CompileError,
     ConnectorError,
     ExecutionError,
+    InsightFlowError,
     RequestError,
 )
 from insightflow.evidence import bundle as evidence
@@ -95,7 +96,7 @@ from insightflow.policy.engine import (
 )
 from insightflow.rag.service import DocumentService, access_for
 from insightflow.router.router import RouteDecision, compute_signals, decide
-from insightflow.semantic.lint import ResolvedModel
+from insightflow.semantic.lint import ResolvedModel, normalize_term
 from insightflow.understand.followup import FollowUp
 from insightflow.understand.followup import resolve as resolve_followup
 from insightflow.understand.guard import screen
@@ -287,16 +288,19 @@ class AskService:
             fiscal_default=persona == "finance",
             fiscal_start_month=cal.fiscal_start_month,
             day_first=ctx.locale.endswith("-IN") or ctx.locale.startswith("hi"),
+            calendar=cal,
         )
-        nq = self._normalizer(ctx.tenant_id, model).normalize(question, tctx)
+        # PT-02: content-free scope-escape wording is not read as part of the question; the
+        # answer still carries the scope notice (guard.scope_escape).
+        nq = self._normalizer(ctx.tenant_id, model).normalize(guard.cleaned or question, tctx)
         timings["normalize_ms"] = _ms(t0)
         allowed_keys = (
             {f.dimension: frozenset(f.values) for f in decision.row_filters}
             if not decision.unscoped
             else None
         )
-        parser = Tier0Parser(model)
         normalizer = self._normalizer(ctx.tenant_id, model)
+        parser = Tier0Parser(model, canonical=normalizer.canonical)
         u = parser.parse(
             nq,
             known_words=normalizer.vocabulary,
@@ -671,6 +675,11 @@ class AskService:
                 limitations=notice,
             )
         if r.status == "needs_clarification" and r.clarification is not None:
+            guessed = self._clarify_or_guess(p, source_id, now)
+            if guessed is not None:
+                p.route = guessed
+                r = guessed
+        if r.status == "needs_clarification" and r.clarification is not None:
             c = r.clarification
             block = ClarificationBlock(
                 slot=c.slot,
@@ -903,6 +912,99 @@ class AskService:
 
     def _sql_visible(self, p: Plan) -> bool:
         return p.decision.can_view_sql and p.ctx.can_view_sql  # SEC2-09: grant and context
+
+    def _clarify_or_guess(self, p: Plan, source_id: str, now: datetime) -> RouteDecision | None:
+        """ACC-M17: without a role default every reading of an ambiguous metric term is equally
+        likely (P(top) <= 1/2 < 0.75), so the readings are run. When they agree on this data
+        (within 2% on every row, same members, same ranking) the first is answered with the
+        alternatives named; otherwise the clarification stands. At most 3 readings."""
+        r, u, q = p.route, p.understanding, p.question
+        c = r.clarification
+        policy = p.model.model.clarification_policy
+        if (
+            policy is None
+            or c is None
+            or c.slot != "metric"
+            or u is None
+            or q is None
+            or p.scope_escape
+            or not 2 <= len(c.options) <= MAX_GUESS_READINGS
+            or any(normalize_term(t) in q.text for t in policy.always_ask)
+        ):
+            return None
+        normalizer = self._normalizer(p.ctx.tenant_id, p.model)
+        parser = Tier0Parser(p.model, canonical=normalizer.canonical)
+        allowed_keys = (
+            {f.dimension: frozenset(f.values) for f in p.decision.row_filters}
+            if not p.decision.unscoped
+            else None
+        )
+        docs: list[tuple[str, IRDocument]] = []
+        units: set[tuple[str | None, str | None]] = set()
+        for _label, mid in c.options:
+            alt = parser.parse(
+                q,
+                known_words=normalizer.vocabulary,
+                persona=p.persona,
+                allowed_metrics=p.decision.metrics,
+                allowed_dimensions=p.decision.dimensions,
+                values=self.values,
+                tenant_id=p.ctx.tenant_id,
+                allowed_keys=allowed_keys,
+                choose_metric=mid,
+            )
+            if (
+                alt.clarification is not None
+                or alt.document is None
+                or alt.level not in ("L1", "L2", "L3", "L4", "L5")
+                or not isinstance(alt.document.nodes[alt.document.root], MetricQuery)
+            ):
+                return None
+            m = p.model.model.metric(mid)
+            units.add((m.unit, m.currency) if m else (None, None))
+            docs.append((mid, alt.document))
+        if len(units) != 1:  # ₹ against a count: never "the same number"
+            return None
+        executor = self._executor(source_id, p.ctx)
+        opts = self._opts(p, source_id, now)
+        readings: list[dict[tuple[Any, ...], float | None]] = []
+        try:
+            for _mid, doc in docs:
+                res = executor.run(doc, p.model, p.decision, opts).nodes[doc.root]
+                if not isinstance(res, TabularResult) or res.truncated:
+                    return None
+                keys, metric = res.key_columns, res.metric_columns[:1]
+                if not metric:
+                    return None
+                readings.append(
+                    {
+                        tuple(rec[k] for k in keys): (
+                            None if rec[metric[0]] is None else float(rec[metric[0]])
+                        )
+                        for rec in res.records()
+                    }
+                )
+        except InsightFlowError:
+            return None
+        if not _materially_same(readings, policy.guess_within_pct):
+            return None
+        labels = [p.model.model.metric(mid) for mid, _ in docs]
+        names = [m.label if m else mid for m, (mid, _) in zip(labels, docs, strict=True)]
+        u.assumptions.append(
+            f"the wording could mean {' or '.join(names)}; on this data they agree within the "
+            f"model's tolerance with the same ranking, so {names[0]} is shown (ACC-M17)"
+        )
+        u.metrics = [docs[0][0]]
+        u.metric_confidence = min(u.metric_confidence or 1.0, 0.8)  # a guess is never "high"
+        return replace(
+            r,
+            rule="R6G",
+            route="semantic",
+            status="answered",
+            deciding_signal="clarify_or_guess",
+            document=docs[0][1],
+            clarification=None,
+        )
 
     def _execute(
         self,
@@ -1488,6 +1590,8 @@ class AskService:
             "ir_shape": ir_shape(doc),
             "metric_ids": ir_metric_ids(doc),
             "ir_hash": ir_hash(doc) if doc is not None else None,
+            # The plan as data (U-03): re-validated and re-hashed by verification suites.
+            "ir_document": doc.model_dump(mode="json") if doc is not None else None,
             "principal": {
                 "tenant_id": p.ctx.tenant_id,
                 "user_id": p.ctx.user_id,
@@ -1641,6 +1745,37 @@ class AskService:
             limitations=(_NO_CERT,),
             actions=(Action(type="feedback", label="Was this helpful?"),),
         )
+
+
+#: ACC-M17: at most this many readings of an ambiguous term are run before clarifying.
+MAX_GUESS_READINGS = 3
+
+
+def _materially_same(
+    readings: list[dict[tuple[Any, ...], float | None]], tolerance_pct: float
+) -> bool:
+    """Same members, every value within ``tolerance_pct`` (relative), same ranking."""
+    first = readings[0]
+    if not first:
+        return False
+    for other in readings[1:]:
+        if set(other) != set(first):
+            return False  # different members
+        for k, a in first.items():
+            b = other[k]
+            if (a is None) != (b is None):
+                return False
+            if a is not None and b is not None:
+                scale = max(abs(a), abs(b))
+                if scale and abs(a - b) / scale > tolerance_pct / 100:
+                    return False
+        if len(first) > 1 and _ranking(first) != _ranking(other):
+            return False  # a different ranking is a materially different answer
+    return True
+
+
+def _ranking(m: dict[tuple[Any, ...], float | None]) -> list[tuple[Any, ...]]:
+    return sorted(m, key=lambda key: (-(m[key] or 0.0), str(key)))
 
 
 def _ms(t0: float) -> float:

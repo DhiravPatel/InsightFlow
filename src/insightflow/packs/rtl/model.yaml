@@ -106,6 +106,7 @@ metrics:
     denominator: transactions
     unit: currency
     currency: INR
+    tax_treatment: included  # TX-01: inherits net_sales (shelf prices include GST)
     direction: up_good
     additive: false
   - id: upt

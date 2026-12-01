@@ -213,6 +213,10 @@ class Metric(_Strict):
     additive: bool | None = None
     plausible_range: PlausibleRange | None = None
     persona_default: tuple[Persona, ...] = ()
+    #: Personas for whom this metric is the default reading of an ambiguous term it shares
+    #: with other metrics ("aggregator revenue": GOV for a manager, the payout for finance).
+    #: Unlike ``persona_default`` it does not make the metric a headline KPI of the persona.
+    preferred_by: tuple[Persona, ...] = ()
     certified: bool = False
     version: int = Field(default=1, ge=1)
     visibility: Literal["scoped", "company_aggregate_allowed"] = "scoped"
@@ -373,6 +377,17 @@ class GoldenTest(_Strict):
         return _check_tz(v)
 
 
+class ClarificationPolicy(_Strict):
+    """ACC-M17 clarify-or-guess, opted into by the model owner. Without it, every term listed
+    in ``ambiguous_terms`` is clarified (the owner declared that the readings differ)."""
+
+    #: Answer the first reading, naming the others, when every reading agrees within this
+    #: relative difference (on each row, with the same members and ranking) on the data asked.
+    guess_within_pct: float = Field(default=2.0, gt=0, le=10)
+    #: Terms that are always clarified even when the readings agree.
+    always_ask: tuple[str, ...] = ()
+
+
 class SemanticModel(_Strict):
     semantic_model: ModelHeader
     entities: tuple[Entity, ...] = ()
@@ -382,6 +397,7 @@ class SemanticModel(_Strict):
     dimensions: tuple[Dimension, ...] = ()
     glossary: tuple[GlossaryTerm, ...] = ()
     ambiguous_terms: tuple[str, ...] = ()
+    clarification_policy: ClarificationPolicy | None = None
     golden_tests: tuple[GoldenTest, ...] = ()
 
     @model_validator(mode="after")
@@ -413,3 +429,25 @@ class SemanticModel(_Strict):
             if cal is not None:
                 return cal
         return self.calendars[0] if self.calendars else Calendar(id="default")
+
+
+#: Descriptive fields that do not change what a metric computes. They are left out of the
+#: versioned definition (and its hash), so annotating a metric never needs a version bump and
+#: stores recorded before the field existed keep their hashes (ADR-057).
+ANNOTATION_FIELDS: tuple[str, ...] = ("tax_treatment",)
+
+
+#: Fields added after definitions were first recorded: left out while empty, so existing
+#: metrics keep their hashes and only metrics that use the field record it.
+ADDED_FIELDS: tuple[str, ...] = ("preferred_by",)
+
+
+def versioned_definition(metric: Metric) -> dict[str, Any]:
+    """The definition that is versioned and hashed for ``metric`` (IF-STORE metric_versions)."""
+    d = metric.model_dump(mode="json")
+    for f in ANNOTATION_FIELDS:
+        d.pop(f, None)
+    for f in ADDED_FIELDS:
+        if not d.get(f):
+            d.pop(f, None)
+    return d

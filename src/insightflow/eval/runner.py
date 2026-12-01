@@ -213,6 +213,7 @@ def run_case(
                 notes=notes,
                 template=case.template,
                 agentic=agentic_detail,
+                origin=ph.origin,
             )
         )
     if progress:
@@ -316,11 +317,11 @@ def run_pack(
             list(env.certified),
             dict(env.certification_blocked),
         )
-        for case in load_cases(pack.cases):
+        for case in load_cases(pack.cases, pack.paraphrases()):
             if case_filter and not case_filter(case):
                 continue
             for ph in case.phrasings:
-                if ph.placeholder:
+                if ph.placeholder:  # still a placeholder: no repo phrasing either
                     run.skipped.append(
                         {
                             "case": case.id,
@@ -383,7 +384,25 @@ def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
             probs.append((p, int(s.correct)))
             if _band(p) == "high" and not s.correct:
                 confident_wrong += 1
+    # In-sample (fit and applied on the same answers): optimistic, reported only beside the
+    # out-of-fold figure, e.g. when too few answers are wrong to fit each fold.
+    full = Calibration.fit(calibration_samples(scores))
+    in_n = in_wrong = 0
+    for s in scores:
+        if s.status not in ("answered", "partial") or s.confidence is None:
+            continue
+        p_in = full.apply(_family(s.route), s.confidence)
+        if p_in is None:
+            continue
+        in_n += 1
+        if _band(p_in) == "high" and not s.correct:
+            in_wrong += 1
     return {
+        "in_sample_calibrated": in_n,
+        "in_sample_confident_wrong": in_wrong,
+        "wrong_answers": sum(
+            1 for s in scores if s.status in ("answered", "partial") and not s.correct
+        ),
         "answered": answered,
         "calibrated_answers": calibrated_n,
         "confident_wrong": confident_wrong,
@@ -407,6 +426,27 @@ def _citation_precision(runs: Sequence[PackRun]) -> dict[str, Any]:
         "rate": round(supported / cited, 4) if cited else None,
         "acl_probes": len(probes),
         "out_of_acl_citations": sum(len(d["leaked"]) for d in probes),
+    }
+
+
+def _parity(scores: Sequence[Score]) -> dict[str, Any]:
+    """ACC-M25: accuracy per language on the cases phrased in every language (paired), the
+    largest gap between languages, and how many phrasings were written for this repo."""
+    by_case: dict[str, dict[str, bool]] = defaultdict(dict)
+    for s in scores:
+        by_case[s.case_id][s.language] = s.correct
+    langs = sorted({s.language for s in scores})
+    paired = [v for v in by_case.values() if set(v) == set(langs)]
+    acc = {lang: _rate([v[lang] for v in paired]) for lang in langs}
+    rates = [a["rate"] for a in acc.values() if a["rate"] is not None]
+    repo = [s for s in scores if s.origin == "repo"]
+    return {
+        "cases": len(by_case),
+        "paired_cases": len(paired),
+        "coverage": round(len(paired) / len(by_case), 4) if by_case else None,
+        "accuracy": acc,
+        "max_gap_pts": round(100 * (max(rates) - min(rates)), 1) if rates else None,
+        "repo_phrasings": _rate([s.correct for s in repo]),
     }
 
 
@@ -461,6 +501,10 @@ def summarize(runs: Sequence[PackRun]) -> dict[str, Any]:
         "ACC-T07_clarification_precision": _rate([s.expected_route == "clarify" for s in clar]),
         "ACC-T08_abstention_recall_L0": _rate([s.status == "abstained" for s in l0]),
         "ACC-T09_route_accuracy": _rate([s.route_ok for s in scores]),
+        "ACC-M01_table_sql_on_certified": sum(
+            1 for s in scores if s.route == "table_sql" and s.expected_route == "semantic"
+        ),
+        "ACC-M25_paraphrase_parity": _parity(scores),
         "ACC-T11_claim_coverage": {
             "claims": claims,
             "verified": verified,

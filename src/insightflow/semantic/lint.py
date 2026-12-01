@@ -33,6 +33,9 @@ MIN_GOLDEN_TESTS = 3
 _MAX_DERIVED_DEPTH = 4
 
 
+_SALES_WORDS = re.compile(r"\b(sales|revenue|turnover|gmv|order value|bookings)\b")
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedMetric:
     metric: Metric
@@ -343,10 +346,16 @@ class _Lint:
         if metric.type in ("ratio", "derived") and metric.additive:
             self.err("ACC-M23", where, f"{metric.type} metrics are not additive")
         words = " ".join([metric.id.replace("_", " "), metric.label, *metric.synonyms]).lower()
+        num = self.m.metric(metric.numerator) if metric.numerator else None
         if (
             metric.unit == "currency"
             and metric.tax_treatment is None
-            and re.search(r"\b(sales|revenue|turnover|gmv|order value)\b", words)
+            and (
+                _SALES_WORDS.search(words)
+                # an average of a taxed amount (ATV = net_sales / transactions) inherits it
+                or (num is not None and num.tax_treatment in ("included", "excluded"))
+                or (num is not None and _SALES_WORDS.search(num.id.replace("_", " ")))
+            )
         ):
             self.warn(
                 "TX-01",

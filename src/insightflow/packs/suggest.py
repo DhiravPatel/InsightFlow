@@ -178,13 +178,35 @@ def suggest(
 
     metrics = list(doc.get("metrics", []))
     all_ids = {m["id"] for m in metrics}
+    optional_ids = set(pack.meta.get("optional_metrics", ()))
+
+    def refs(strings: list[str]) -> set[str]:
+        return {f"{x.group(1)}.{x.group(2)}" for t in strings for x in _REF.finditer(t)}
+
+    # Columns only optional metrics read (TDS, IRN): their absence is expected, and is the
+    # only case labelled "optional field absent"; a missing core column keeps its own reason.
+    core_refs = {
+        r for m in metrics if m["id"] not in optional_ids for r in refs(_strings(m, _PROSE))
+    }
+    for part in (*doc.get("dimensions", []), *doc.get("joins", [])):
+        core_refs |= refs(_strings(part, {"id", "label", "synonyms", "description"}))
     for m in metrics:
         if m.get("entity") and m["entity"] not in entity_ids:
             dropped["metrics"][m["id"]] = f"entity {m['entity']} not mapped"
             continue
         why = table_ok(_strings(m, _PROSE))
         if why:
-            optional = m["id"] in set(pack.meta.get("optional_metrics", ()))
+            missing = {
+                r
+                for r in refs(_strings(m, _PROSE))
+                if r.split(".")[0] in entity_ids
+                and r.split(".")[1] not in have[entity_table[r.split(".")[0]]]
+            }
+            core_missing = sorted(missing & core_refs)
+            if core_missing:  # name the column that matters, not the optional one
+                ent, col = core_missing[0].split(".", 1)
+                why = f"column {entity_table[ent]}.{col} not found"
+            optional = m["id"] in optional_ids and bool(missing) and not core_missing
             dropped["metrics"][m["id"]] = f"optional field absent: {why}" if optional else why
     changed = True
     while changed:  # metrics built from dropped metrics go too

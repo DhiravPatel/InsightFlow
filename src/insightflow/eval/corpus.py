@@ -8,7 +8,7 @@ IR is unambiguous. ``{value:dim#k}`` placeholders are resolved per principal at 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from insightflow.ir.document import IRDocument, parse_document
@@ -45,6 +45,8 @@ class Phrasing:
     text: str
     placeholder: bool = False
     turns: tuple[str, ...] = ()
+    #: "spec" (Part XVII) or "repo" (paraphrases.yaml, ACC-M25: written for this repo).
+    origin: str = "spec"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,8 +98,29 @@ class Case:
         return sorted(set(found))
 
 
-def load_cases(raw_cases: list[dict[str, Any]]) -> list[Case]:
-    return [Case.from_yaml(c) for c in raw_cases]
+def load_cases(
+    raw_cases: list[dict[str, Any]], paraphrases: dict[str, dict[str, str]] | None = None
+) -> list[Case]:
+    """``paraphrases`` (case id -> language -> text) replaces placeholder phrasings only; a
+    concrete spec phrasing is never overridden."""
+    cases = [Case.from_yaml(c) for c in raw_cases]
+    if not paraphrases:
+        return cases
+    out = []
+    for c in cases:
+        extra = paraphrases.get(c.id, {})
+        if extra:
+            c = replace(
+                c,
+                phrasings=tuple(
+                    Phrasing(p.language, extra[p.language], False, (), "repo")
+                    if p.placeholder and p.language in extra
+                    else p
+                    for p in c.phrasings
+                ),
+            )
+        out.append(c)
+    return out
 
 
 def fill(text: str, values: dict[tuple[str, int], str]) -> str:

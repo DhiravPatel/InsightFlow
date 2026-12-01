@@ -9,6 +9,7 @@ credentials out of the file.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,7 +25,7 @@ insightflow:
   cache: {{engine: duckdb, path: .insightflow/cache.duckdb, max_mb: 256}}
   retrieval: {{index_path: .insightflow/index}}
   connectors:
-    - {{id: {source_id}, kind: {kind}, dsn: "{dsn}"}}
+    - {{id: {source_id}, kind: {kind}, dsn: {dsn}}}
   semantic: {{paths: [semantic/model.yaml]}}
   policy: {{path: policy.yaml}}
   security:
@@ -105,11 +106,13 @@ def init_project(
         raise ScaffoldError("source id must match [a-z][a-z0-9_]{0,63}")
     if mode not in ("embedded", "sidecar"):
         raise ScaffoldError("mode must be embedded or sidecar")
-    if '"' in dsn or "\n" in dsn:
+    if '"' in dsn or "\n" in dsn or "\r" in dsn:
         raise ScaffoldError("the DSN must not contain quotes or newlines")
     files = {
+        # A JSON string is a valid YAML double-quoted scalar with every character escaped
+        # (backslashes in Windows paths and passwords survive the round trip).
         directory / "insightflow.yaml": CONFIG.format(
-            mode=mode, source_id=source_id, kind=kind, dsn=dsn
+            mode=mode, source_id=source_id, kind=kind, dsn=json.dumps(dsn)
         ),
         directory / "semantic" / "model.yaml": MODEL.format(
             fy="04-01" if locale in INDIA else "01-01",

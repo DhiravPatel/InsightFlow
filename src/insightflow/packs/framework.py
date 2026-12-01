@@ -330,6 +330,16 @@ class Pack:
             return reference_for(self, ds)
         return importlib.import_module(f"insightflow.packs.{self.id}.reference")
 
+    def paraphrases(self) -> dict[str, dict[str, str]]:
+        """ACC-M25: repo-written phrasings (case id -> language -> text) for corpus cases whose
+        spec phrasing is only a placeholder. Kept apart from the spec-extracted golden.yaml."""
+        path = self.path / "paraphrases.yaml"
+        if not path.is_file():
+            return {}
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        out: dict[str, dict[str, str]] = doc.get("phrasings", {})
+        return out
+
     def doc_questions(self) -> list[dict[str, Any]]:
         path = self.path / "doc_questions.yaml"
         if path.is_file():

@@ -66,6 +66,12 @@ class ValueIndexError(InsightFlowError):
     code = "IF-VALUEINDEX-FAILED"
 
 
+def _edge(token: str) -> bool:
+    """A value span never starts or ends with a function word or bare punctuation
+    ("rate , tier a": the comma is not part of the value "Tier A")."""
+    return token in _EDGE_STOP or not any(ch.isalnum() for ch in token)
+
+
 def normalize_value(text: str) -> str:
     t = unicodedata.normalize("NFKC", str(text)).casefold()
     t = re.sub(r"[^\w]+", " ", t, flags=re.UNICODE)
@@ -202,8 +208,20 @@ class ValueIndex:
             )
         return n
 
-    def set_alias(self, tenant_id: str, dimension: str, alias: str, value: str, actor: str) -> int:
-        """VI-06 / IF-SYS-102-V05: owner-editable, versioned, audited aliases."""
+    def set_alias(
+        self,
+        tenant_id: str,
+        dimension: str,
+        alias: str,
+        value: str,
+        actor: str,
+        *,
+        keep_owner: bool = False,
+    ) -> int:
+        """VI-06 / IF-SYS-102-V05: owner-editable, versioned, audited aliases.
+
+        ``keep_owner``: a model-declared default (``actor`` ``model:...``) does not replace an
+        alias a person set for the same word; returns 0 when it is kept."""
         norm = normalize_value(alias)
         if not norm:
             raise ValueIndexError("alias is empty")
@@ -214,10 +232,15 @@ class ValueIndex:
         if not known:
             raise ValueIndexError(f"{value!r} is not an indexed value of {dimension!r}")
         prev = self.store.query(
-            "SELECT version, value FROM value_aliases WHERE tenant_id=? AND "
+            "SELECT version, value, created_by FROM value_aliases WHERE tenant_id=? AND "
             "dimension=? AND alias=?",
             (tenant_id, dimension, norm),
         )
+        if keep_owner and prev:
+            if not str(prev[0][2]).startswith("model:"):
+                return 0  # a person's alias for this word stays
+            if prev[0][1] == value:
+                return int(prev[0][0])  # unchanged model default: no new version, no event
         version = (int(prev[0][0]) + 1) if prev else 1
         now = datetime.now(UTC).isoformat(timespec="seconds")
         with self.store.transaction() as con:
@@ -413,14 +436,25 @@ class ValueIndex:
                 span = set(range(i, i + n))
                 if span & (taken | skip):
                     continue
-                if tokens[i] in _EDGE_STOP or tokens[i + n - 1] in _EDGE_STOP:
-                    continue
                 text = " ".join(tokens[i : i + n])
+                if not any(ch.isalnum() for ch in tokens[i] + tokens[i + n - 1]):
+                    continue
                 if len(normalize_value(text)) < 2:
                     continue
+                edged = _edge(tokens[i]) or _edge(tokens[i + n - 1])
                 look = self.lookup(
-                    tenant_id, text, dims, allowed_keys=allowed_keys, fuzzy=len(text) >= 5
+                    tenant_id,
+                    text,
+                    dims,
+                    allowed_keys=allowed_keys,
+                    fuzzy=len(text) >= 5 and not edged,
                 )
+                if edged and not (  # "tier a": an edge word is fine in an exact name
+                    look.best is not None
+                    and look.status == "matched"
+                    and look.best.method in ("exact", "normalized", "alias")
+                ):
+                    continue
                 if look.status != "none":
                     out.append(SpanMatch(i, i + n, text, look))
                     taken |= span

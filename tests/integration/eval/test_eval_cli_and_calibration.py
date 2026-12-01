@@ -27,8 +27,9 @@ def test_eval_cli_report_and_regression_guard(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "report"
-    # GC-RST-0163 (expects an abstention, gets a clarification) still fails: the guard needs one.
-    args = ["eval", "run", "--pack", "rst", "--case", "GC-RST-000", "--case", "GC-RST-0163",
+    # GC-RST-0171 (Hinglish follow-up whose first turn names no metric) still fails: the
+    # guard needs one failing case. (GC-RST-0163, used before, passes since M25.)
+    args = ["eval", "run", "--pack", "rst", "--case", "GC-RST-000", "--case", "GC-RST-0171",
             "--out", str(out), "--workdir", str(tmp_path / "work")]  # fmt: skip
     assert main(args) == 0
     text = capsys.readouterr().out

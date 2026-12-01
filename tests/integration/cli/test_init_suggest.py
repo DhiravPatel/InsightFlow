@@ -205,3 +205,14 @@ def test_init_defaults_india_to_an_april_fiscal_year(tmp_path: Path) -> None:
             ]
             == "files"
         )
+
+
+def test_init_keeps_backslashes_in_the_dsn(tmp_path: Path) -> None:
+    import yaml
+
+    for dsn in (r"C:\data\exports", r"postgresql://u:p\ass@h/db", r"\n\t\e"):
+        assert (
+            main(["init", "--dir", str(tmp_path), "--force", "--kind", "files", "--dsn", dsn]) == 0
+        )
+        cfg = yaml.safe_load((tmp_path / "insightflow.yaml").read_text())
+        assert cfg["insightflow"]["connectors"][0]["dsn"] == dsn

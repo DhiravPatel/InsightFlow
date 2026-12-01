@@ -42,8 +42,7 @@ from insightflow.compile.timeres import Window, resolve_range
 from insightflow.errors import CompileError
 from insightflow.ir.document import IRDocument
 from insightflow.ir.nodes import Filter, MetricQuery, TypedLiteral
-from insightflow.semantic.calendar import is_retail, period_start
-from insightflow.semantic.calendar import shift as cal_shift
+from insightflow.semantic.calendar import is_retail, retail_bounds
 from insightflow.semantic.expressions import parse_column_ref
 from insightflow.semantic.joins import JoinPath, JoinStep
 from insightflow.semantic.lint import ResolvedMetric, ResolvedModel
@@ -164,29 +163,42 @@ class _MetricCompiler:
 
     def _retail_bucket(self, tcol: exp.Expr, window: Window | None, cal: Any, mt: Any) -> exp.Expr:
         """NF-04: retail periods have no SQL date function, so the bucket is a CASE over the
-        period boundaries inside the window (portable across dialects), each boundary
-        converted to the column's timezone like the time filter; the label is the period's
-        first day in the asker's timezone."""
+        period boundaries inside the window (portable across dialects). The CASE is ordered
+        (``WHEN t < end_1 THEN p1 ... WHEN t < end_n THEN pn``), so periods can
+        never overlap and every row the time filter kept lands in exactly one period.
+
+        * TIMESTAMP columns: each boundary is converted to the column's zone, exactly like the
+          time filter, so a row is in the period that contains its instant.
+        * DATE columns: a date is a calendar day with no zone, so it is compared with the
+          period's own dates, as the Gregorian ``bucket`` does (no zone shift). A day the
+          time filter widened in at an edge (a partial day in the column's zone) gets the
+          label of the neighbouring period it belongs to, never a wrong one.
+
+        The label is the period's first day in the asker's calendar."""
         if window is None:
             raise CompileError("a retail-calendar grain needs a time range", code="IF-COMPILE-TIME")
-        bounds = _retail_bounds(
-            self.q.time.grain if self.q.time else "month", window.start, window.end, cal
-        )
-        if len(bounds) > 400:
-            raise CompileError("too many retail periods in the window", code="IF-COMPILE-TIME")
+        grain = self.q.time.grain if self.q.time else "month"
+        bounds = _retail_bounds(grain, window.start, window.end, cal)
         ifs = []
+        is_date = mt.time.type == "date"
+        if is_date:
+            first = bounds[0][0]
+            prev = _retail_bounds(grain, first - timedelta(days=1), first, cal)[0][0]
+            cond = exp.LT(this=tcol.copy(), expression=self.params.bind(first.date()))
+            ifs.append(exp.If(this=cond, true=self.params.bind(prev.date())))
         for b0, b1 in bounds:
-            z = Window(b0, b1, window.tz, "").to_zone(mt.time.timezone)
-            lo, hi = z.as_dates() if mt.time.type == "date" else (z.start, z.end)
-            cond = exp.and_(
-                exp.GTE(this=tcol.copy(), expression=self.params.bind(lo)),
-                exp.LT(this=tcol.copy(), expression=self.params.bind(hi)),
+            hi: Any = (
+                b1.date()
+                if is_date
+                else Window(b1, b1, window.tz, "").to_zone(mt.time.timezone).end
             )
+            cond = exp.LT(this=tcol.copy(), expression=self.params.bind(hi))
             ifs.append(exp.If(this=cond, true=self.params.bind(b0.date())))
+        last = self.params.bind(bounds[-1][1].date())  # only a widened DATE edge reaches it
         note = f"time buckets are {cal.retail_pattern} retail periods (calendar {cal.id})"
         if note not in self.assumptions:
             self.assumptions.append(note)
-        return exp.Case(ifs=ifs)
+        return exp.Case(ifs=ifs, default=last)
 
     def _window(self) -> Window | None:
         t = self.q.time
@@ -638,18 +650,28 @@ class _MetricCompiler:
         now = self.opts.now.astimezone(ZoneInfo(tz)).replace(tzinfo=None)
         at_start = mt.snapshot.at == "start"
         parts: list[exp.Expr] = []
-        bounds = (
-            _retail_bounds(grain, w.start, w.end, cal)
-            if is_retail(grain, cal)
-            else _period_bounds(grain, w.start, w.end, cal.week_start, cal.fiscal_start_month)
-        )
-        for b0, b1 in bounds:
+        # (label, start, end): retail periods are found in the asker's calendar, like the
+        # flow-metric buckets, and only their instants are converted to the column's zone.
+        periods: list[tuple[Any, datetime, datetime]]
+        if is_retail(grain, cal):
+            periods = []
+            for b0, b1 in _retail_bounds(grain, window.start, window.end, cal):
+                z = Window(b0, b1, window.tz, "").to_zone(tz)
+                periods.append((b0.date(), z.start, z.end))
+        else:
+            periods = [
+                (b0.date(), b0, b1)
+                for b0, b1 in _period_bounds(
+                    grain, w.start, w.end, cal.week_start, cal.fiscal_start_month
+                )
+            ]
+        for label, b0, b1 in periods:
             if b0 > now:
                 break  # no state for periods that have not started
             as_of = max(b0, w.start) if at_start else min(b1, w.end, now)
             parts.append(
                 exp.select(
-                    exp.alias_(self.params.bind(b0.date()), _q("period")),
+                    exp.alias_(self.params.bind(label), _q("period")),
                     exp.alias_(self.params.bind(as_of), _q("__as_of")),
                 )
             )
@@ -1026,17 +1048,18 @@ class _MetricCompiler:
         return tuple(cols)
 
 
+MAX_RETAIL_PERIODS = 400
+
+
 def _retail_bounds(
     grain: str, start: datetime, end: datetime, cal: Any
 ) -> list[tuple[datetime, datetime]]:
-    """[start, end) of each retail period of ``grain`` overlapping [start, end) (NF-04)."""
-    out = []
-    cur = period_start(start, grain, cal)  # type: ignore[arg-type]
-    while cur < end:
-        nxt = cal_shift(cur, grain, 1, cal)  # type: ignore[arg-type]
-        out.append((cur, nxt))
-        cur = nxt
-    return out
+    """[start, end) of each retail period of ``grain`` overlapping [start, end) (NF-04).
+    Capped before the list is built: a wide window fails fast as a compile error."""
+    try:
+        return retail_bounds(grain, start, end, cal, limit=MAX_RETAIL_PERIODS)
+    except ValueError as e:
+        raise CompileError(f"retail calendar: {e}", code="IF-COMPILE-TIME") from e
 
 
 def _period_bounds(

@@ -328,6 +328,7 @@ metrics:
   denominator: deals_won
   unit: currency
   currency: INR
+  tax_treatment: excluded  # TX-01: inherits bookings (contract value before GST)
   direction: up_good
   additive: false
   plausible_range:

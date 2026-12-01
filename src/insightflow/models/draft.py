@@ -116,6 +116,11 @@ def draft(
     enabled and granted), a TableQuery over that schema slice."""
     sl = table_slice(question, table_columns) if table_columns else {}
     cols = {f"{t}.{c}" for t, cs in sl.items() for c in cs}
+    # RT-05: a PII dimension is never offered to a model, in the prompt or in the closed output
+    # schema (its enum would name it), even when the principal is granted it.
+    dimensions = frozenset(
+        d for d in dimensions if not getattr(model.model.dimension(d), "pii", False)
+    )
     allowed = AllowedIds.of(metrics=metrics, dimensions=dimensions, tables=sl.keys(), columns=cols)
     schema = ir_json_schema(allowed)
     ms, ds = _slice(model, metrics, dimensions)

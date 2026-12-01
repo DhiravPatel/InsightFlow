@@ -276,8 +276,11 @@ metrics:
     label: Tax collected (GST)
     synonyms: [GST, tax]
     owner: finance_owner
+    # v2 (TX-01): a NULL component (IGST is often NULL on intra-state bills) counts as 0,
+    # so the total equals cgst + sgst + igst measured separately.
+    version: 2
     type: sum
-    expression: bills.cgst + bills.sgst + bills.igst
+    expression: COALESCE(bills.cgst, 0) + COALESCE(bills.sgst, 0) + COALESCE(bills.igst, 0)
     filters: ["bills.status = 'settled'", "bills.is_test = false", "bills.is_duplicate = false"]
     time: {column: bills.settled_at, timezone: Asia/Kolkata}
     calendar: fiscal_in
@@ -347,7 +350,7 @@ metrics:
     unit: currency
     currency: INR
     tax_treatment: excluded
-    persona_default: [manager, vp, founder]
+    preferred_by: [manager, vp, founder]  # "aggregator revenue" (TX-02), not a headline KPI
     direction: up_good
     additive: true
     plausible_range: {min: 0}
@@ -409,7 +412,7 @@ metrics:
     unit: currency
     currency: INR
     tax_treatment: excluded
-    persona_default: [finance]
+    preferred_by: [finance]  # "aggregator revenue" means the payout for finance (TX-02)
     direction: up_good
     additive: true
     plausible_range: {min: 0}

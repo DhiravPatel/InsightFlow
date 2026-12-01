@@ -67,7 +67,9 @@ ATOMICS = {
         alloc=ALLOC,
     ),
     "aggregator_commission": Atomic("aggs", "sum", _settled, lambda r: r["commission_amount"]),
-    "tax_collected": Atomic("bills", "sum", _settled, lambda r: r["cgst"] + r["sgst"] + r["igst"]),
+    "tax_collected": Atomic(
+        "bills", "sum", _settled, lambda r: (r["cgst"] or 0) + (r["sgst"] or 0) + (r["igst"] or 0)
+    ),
     # TX-01 GST components and TX-02 aggregator settlement measures.
     "cgst": Atomic("bills", "sum", _settled, lambda r: r["cgst"]),
     "sgst": Atomic("bills", "sum", _settled, lambda r: r["sgst"]),
