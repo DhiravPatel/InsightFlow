@@ -5,7 +5,9 @@ accepts it only if:
 
 1. it is a single statement whose root is ``SELECT`` (CTEs allowed, never recursive);
 2. every AST node class is in an allow-list (no DDL/DML, PRAGMA, ATTACH, COPY, SET, INSTALL,
-   LOAD, commands, window functions, LATERAL, ``SELECT INTO``...);
+   LOAD, commands, LATERAL, ``SELECT INTO``...); the only window functions are the two
+   ranking shapes a percentile needs (ROW_NUMBER with an ordering, COUNT(*)), without
+   frames;
 3. every function is allow-listed (built-ins by class, others by name per dialect);
 4. every table is either a CTE defined in the statement or one of ``allowed_tables`` given
    as a plain identifier (no table functions such as ``read_csv``);
@@ -95,6 +97,13 @@ _ALLOWED_NODES: frozenset[type[exp.Expr]] = frozenset(
         exp.Min,
         exp.Max,
         exp.Median,
+        # Percentiles (IF-SYS-034, IX.8.2): PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY v), and
+        # on SQLite / MySQL the ranking window shapes checked in _check_window.
+        exp.PercentileCont,
+        exp.WithinGroup,
+        exp.Window,
+        exp.RowNumber,
+        exp.Floor,
         exp.Distinct,
         exp.Star,
         exp.Placeholder,
@@ -130,6 +139,43 @@ _ANONYMOUS: dict[str, frozenset[str]] = {
     "postgres": frozenset({"date_trunc"}),
     "mysql": frozenset({"weekday", "makedate", "dayofmonth", "dayofweek", "timestampdiff"}),
 }
+
+
+def _check_window(w: exp.Window) -> None:
+    """Only the two shapes a percentile needs: ROW_NUMBER() OVER (PARTITION BY ... ORDER BY v)
+    and COUNT(*) OVER (PARTITION BY ...). No frames, no other window functions."""
+    if (
+        w.args.get("spec") is not None
+        or w.args.get("alias")
+        or w.args.get("over")
+        not in (
+            None,
+            "OVER",
+        )
+    ):
+        raise _reject("WINDOW", "window frames and named windows are not allowed")
+    fn = w.this
+    if isinstance(fn, exp.RowNumber) and w.args.get("order") is not None:
+        return
+    if isinstance(fn, exp.Count) and isinstance(fn.this, exp.Star) and w.args.get("order") is None:
+        return
+    raise _reject("WINDOW", f"{type(fn).__name__} is not an allowed window function")
+
+
+def _check_percentile(node: exp.PercentileCont) -> None:
+    # PostgreSQL form: PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY v); DuckDB form:
+    # QUANTILE_CONT(v, p ORDER BY v), parsed with p inside the ordering.
+    p = node.this
+    if not isinstance(p, exp.Literal) and isinstance(node.expression, exp.Order):
+        p = node.expression.this
+    try:
+        ok = isinstance(p, exp.Literal) and not p.is_string and 0 < float(p.this) < 1
+    except ValueError:
+        ok = False
+    parent = node.parent
+    order_ok = isinstance(parent, exp.WithinGroup) or isinstance(node.expression, exp.Order)
+    if not ok or not order_ok:
+        raise _reject("FUNCTION", "PERCENTILE_CONT needs a literal fraction and an ordering")
 
 
 def _reject(reason: str, detail: str) -> SafetyError:
@@ -174,6 +220,10 @@ def inspect(
             dialect, frozenset()
         ):
             raise _reject("FUNCTION", node.name)
+        if isinstance(node, exp.Window):
+            _check_window(node)
+        if isinstance(node, exp.PercentileCont):
+            _check_percentile(node)
         if isinstance(node, exp.Select) and node.args.get("into"):
             raise _reject("NODE", "SELECT INTO")
         if isinstance(node, exp.Placeholder) and not node.name:

@@ -139,3 +139,41 @@ def test_fuzz_never_accepts_unsafe_or_unscoped_sql(
     assert not [lit for lit in tree.find_all(exp.Literal) if lit.is_string]  # values are bound
     if scoped:
         assert any(v == 2 for v in cq.params.values())
+
+
+def test_median_and_percentile_where_the_source_has_them(
+    ctx: dict[str, Any], tmp_path: Any
+) -> None:
+    """IX.8.2: median / percentile are "dialect-supported": DuckDB and PostgreSQL compute them
+    (continuous, PERCENTILE_CONT); SQLite and MySQL refuse (see test_rejections)."""
+    import math
+    from pathlib import Path
+
+    from insightflow.catalog.connectors.base import IntrospectScope
+    from insightflow.catalog.connectors.duckdb import DuckDBConnector
+
+    path = ctx["env"].dataset.write_duckdb(Path(tmp_path) / "rst.duckdb")
+    conn = DuckDBConnector("d", path)
+    try:
+        cat = conn.introspect(IntrospectScope(), OperationScope())
+        q = TableQuery(tables=("bills",), aggregations=(
+            Aggregation(fn="median", field=col("bills.sub_total")),
+            Aggregation(fn="percentile", field=col("bills.sub_total"), p=0.9)))  # fmt: skip
+        o = CompileOptions(
+            dialect="duckdb", timezone="Asia/Kolkata", now=datetime(2026, 10, 15, tzinfo=UTC)
+        )
+        cq = compile_table_query(
+            ctx["model"], q, o, catalog=cat, readable_tables=("*",), visible_dimensions=None
+        )
+        assert cq.certified is False
+        row = conn.execute(cq, OperationScope()).rows[0]
+        xs = sorted(float(b["sub_total"]) for b in ctx["env"].dataset.records("bills"))
+
+        def ref(p: float) -> float:
+            pos = p * (len(xs) - 1)
+            lo = math.floor(pos)
+            return xs[lo] + (pos - lo) * (xs[min(lo + 1, len(xs) - 1)] - xs[lo])
+
+        assert float(row[0]) == pytest.approx(ref(0.5)) and float(row[1]) == pytest.approx(ref(0.9))
+    finally:
+        conn.close()

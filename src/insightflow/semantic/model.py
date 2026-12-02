@@ -18,10 +18,25 @@ ID = r"^[a-z][a-z0-9_]{0,63}$"
 COLREF = r"^[a-z][a-z0-9_]{0,63}\.[A-Za-z_][A-Za-z0-9_]{0,127}$"
 TABLE = r"^([A-Za-z_][A-Za-z0-9_]{0,127}\.)?[A-Za-z_][A-Za-z0-9_]{0,127}$"
 
-MetricType = Literal["sum", "count", "count_distinct", "avg", "min", "max", "ratio", "derived"]
+MetricType = Literal[
+    "sum",
+    "count",
+    "count_distinct",
+    "avg",
+    "min",
+    "max",
+    "median",
+    "percentile",
+    "ratio",
+    "derived",
+]
 Unit = Literal["currency", "count", "percent", "ratio", "duration", "quantity"]
 _DURATION_RE = re.compile(r"P(?=\d|T\d)(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?")
-ATOMIC_TYPES = frozenset({"sum", "count", "count_distinct", "avg", "min", "max"})
+ATOMIC_TYPES = frozenset(
+    {"sum", "count", "count_distinct", "avg", "min", "max", "median", "percentile"}
+)
+#: Order-statistic metrics (continuous interpolation, like PERCENTILE_CONT): never additive.
+QUANTILE_TYPES = frozenset({"median", "percentile"})
 
 
 class _Strict(BaseModel):
@@ -204,6 +219,8 @@ class Metric(_Strict):
     numerator: str | None = Field(default=None, pattern=ID)
     denominator: str | None = Field(default=None, pattern=ID)
     distinct_key: str | None = Field(default=None, pattern=COLREF)
+    #: For ``type: percentile``: the fraction, e.g. 0.9 for p90 (continuous interpolation).
+    percentile: float | None = Field(default=None, gt=0, lt=1)
     filters: tuple[str, ...] = ()
     time: TimeBinding | None = None
     calendar: str | None = Field(default=None, pattern=ID)
@@ -259,13 +276,27 @@ class Metric(_Strict):
                 raise ValueError(f"metric {self.id}: numerator/denominator only for ratio")
             if t == "count_distinct" and not (self.distinct_key or self.expression):
                 raise ValueError(f"metric {self.id}: count_distinct needs distinct_key (ACC-M22)")
+            valued = ("sum", "avg", "min", "max", "median", "percentile")
             if self.duration is not None:
-                if t not in ("sum", "avg", "min", "max") or self.expression:
+                if t not in valued or self.expression:
                     raise ValueError(
-                        f"metric {self.id}: duration replaces the expression of sum/avg/min/max"
+                        f"metric {self.id}: duration replaces the expression of "
+                        "sum/avg/min/max/median/percentile"
                     )
-            elif t in ("sum", "avg", "min", "max") and not self.expression:
+            elif t in valued and not self.expression:
                 raise ValueError(f"metric {self.id}: {t} needs an expression")
+        if (t == "percentile") != (self.percentile is not None):
+            raise ValueError(
+                f"metric {self.id}: percentile (0-1) is required for, and only for, "
+                "type: percentile"
+            )
+        if t in QUANTILE_TYPES:
+            if self.additive:
+                raise ValueError(f"metric {self.id}: a {t} is not additive (no totals from parts)")
+            if self.per_entity or self.allocate or self.snapshot:
+                raise ValueError(
+                    f"metric {self.id}: per_entity / allocate / snapshot do not apply to {t}"
+                )
         if t not in ATOMIC_TYPES and (self.per_entity or self.time_shift_days or self.cohort):
             raise ValueError(
                 f"metric {self.id}: per_entity / time_shift_days / cohort are for atomic metrics"

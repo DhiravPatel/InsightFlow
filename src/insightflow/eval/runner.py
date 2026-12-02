@@ -53,6 +53,7 @@ class PackRun:
     scores: list[Score] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)
     doc_scores: list[dict[str, Any]] = field(default_factory=list)
+    conversation_scores: list[dict[str, Any]] = field(default_factory=list)
     wall_s: float = 0.0
 
 
@@ -255,6 +256,51 @@ def _score_plan(env: PackEnv, case: Case, resp: Any) -> tuple[bool, dict[str, An
     return False, {"reason": f"template {case.template} is not scored"}
 
 
+def run_conversations(env: PackEnv) -> list[dict[str, Any]]:
+    """IF-SYS-030: each conversation's last answer equals its standalone equivalent (rows or
+    KPIs, status and route family), asked by the same principal; or meets ``expect``."""
+    out = []
+    for c in env.pack.conversations():
+        ctx = env.principal(c["persona"])
+        cid = f"conv-{c['id']}"
+        env.client.forget_conversations(ctx, cid)
+        resp = None
+        for turn in c["turns"]:
+            resp = env.client.ask(turn, ctx, now=env.now, conversation_id=cid)
+        assert resp is not None
+        detail = ""
+        if "equivalent" in c:
+            ref = env.client.ask(c["equivalent"], ctx, now=env.now)
+            got, want = response_rows(resp), response_rows(ref)
+            same_rows = got is not None and want is not None and rows_equal(got, want, False)
+            same_route = _family(resp.route) == _family(ref.route)
+            ok = resp.status == ref.status == "answered" and same_rows and same_route
+            if resp.route == "agentic" and ok:
+                ok = resp.answer == ref.answer  # the same diagnosis, word for word
+            detail = "" if ok else f"{resp.status}/{resp.route} vs {ref.status}/{ref.route}"
+        else:
+            exp = c.get("expect", {})
+            ok = resp.status == exp.get("status", resp.status) and resp.route == exp.get(
+                "route", resp.route
+            )
+            detail = "" if ok else f"{resp.status}/{resp.route} vs {exp}"
+        out.append({"id": c["id"], "language": c.get("language", "en"), "turns": len(c["turns"]),
+                    "ok": ok, "detail": detail})  # fmt: skip
+    return out
+
+
+def _conversations(runs: Sequence[PackRun]) -> dict[str, Any]:
+    scores = [d for r in runs for d in r.conversation_scores]
+    by_lang: dict[str, list[bool]] = defaultdict(list)
+    for d in scores:
+        by_lang[d["language"]].append(d["ok"])
+    return {
+        "all": _rate([d["ok"] for d in scores]),
+        "by_language": {k: _rate(v) for k, v in sorted(by_lang.items())},
+        "failed": [f"{d['id']}: {d['detail']}" for d in scores if not d["ok"]],
+    }
+
+
 def run_doc_questions(env: PackEnv) -> list[dict[str, Any]]:
     """ACC-T10 citation precision on the pack's hand-labelled document questions, and ACL
     probes that must never cite a document outside the principal's org scope."""
@@ -340,6 +386,7 @@ def run_pack(
                 )
             run.scores += scores
         run.doc_scores = run_doc_questions(env)
+        run.conversation_scores = run_conversations(env)
     finally:
         env.close()
     run.wall_s = round(time.perf_counter() - t0, 2)
@@ -505,6 +552,7 @@ def summarize(runs: Sequence[PackRun]) -> dict[str, Any]:
             1 for s in scores if s.route == "table_sql" and s.expected_route == "semantic"
         ),
         "ACC-M25_paraphrase_parity": _parity(scores),
+        "IF-SYS-030_follow_ups": _conversations(runs),
         "ACC-T11_claim_coverage": {
             "claims": claims,
             "verified": verified,

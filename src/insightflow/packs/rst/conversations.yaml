@@ -1,0 +1,32 @@
+# IF-SYS-030 follow-up corpus, written for this repo (not drawn from the spec). Each
+# conversation's last answer must equal the answer to `equivalent`, asked on its own by the
+# same principal (rows, KPIs and status); `expect` checks only status and route.
+conversations:
+  - {id: rst-c01, persona: vp, language: en, turns: ["net sales last month", "and this month?"], equivalent: "net sales this month"}
+  - {id: rst-c02, persona: vp, language: en, turns: ["net sales last month", "and orders?"], equivalent: "orders last month"}
+  - {id: rst-c03, persona: vp, language: en, turns: ["net sales last month", "by outlet"], equivalent: "net sales by outlet last month"}
+  - {id: rst-c04, persona: vp, language: en, turns: ["net sales by outlet last month", "only the top 3"], equivalent: "top 3 outlets by net sales last month"}
+  - {id: rst-c05, persona: vp, language: en, turns: ["net sales last month", "same for Koramangala"], equivalent: "net sales for Koramangala last month"}
+  - {id: rst-c06, persona: vp, language: en, turns: ["net sales last month", "break it down by channel"], equivalent: "net sales by channel last month"}
+  - {id: rst-c07, persona: vp, language: en, turns: ["net sales this month", "compare it with last month"], equivalent: "net sales this month vs last month"}
+  - {id: rst-c08, persona: vp, language: en, turns: ["net sales last month", "compare with last year"], expect: {status: answered, route: semantic}}
+  - {id: rst-c09, persona: vp, language: en, turns: ["net sales last month", "why?"], equivalent: "why did net sales drop last month"}
+  - {id: rst-c10, persona: vp, language: en, turns: ["orders last quarter", "show it monthly"], equivalent: "monthly orders trend last quarter"}
+  - {id: rst-c11, persona: vp, language: en, turns: ["net sales last month", "and excluding Koramangala?"], equivalent: "net sales last month excluding Koramangala"}
+  - {id: rst-c12, persona: vp, language: en, turns: ["net sales by outlet last month", "what about aov?"], equivalent: "aov by outlet last month"}
+  - {id: rst-c13, persona: vp, language: en, turns: ["net sales yesterday", "and today?"], equivalent: "net sales today"}
+  - {id: rst-c14, persona: vp, language: en, turns: ["net sales by outlet last month", "bottom 2"], equivalent: "bottom 2 outlets by net sales last month"}
+  - {id: rst-c15, persona: vp, language: en, turns: ["discount % last month", "by outlet"], equivalent: "discount % by outlet last month"}
+  - {id: rst-c16, persona: vp, language: en, turns: ["net sales last month", "orders by channel this week"], equivalent: "orders by channel this week"}
+  - {id: rst-c17, persona: manager, language: en, turns: ["net sales by outlet last month", "and orders?"], equivalent: "orders by outlet last month"}
+  - {id: rst-c18, persona: vp, language: en, turns: ["net sales last month", "and this month?", "by outlet"], equivalent: "net sales by outlet this month"}
+  - {id: rst-h01, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "aur is mahine?"], equivalent: "net sales this month"}
+  - {id: rst-h02, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "aur orders?"], equivalent: "orders last month"}
+  - {id: rst-h03, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "outlet wise"], equivalent: "net sales by outlet last month"}
+  - {id: rst-h04, persona: vp, language: hinglish, turns: ["pichle mahine net sales outlet wise", "sirf top 3"], equivalent: "top 3 outlets by net sales last month"}
+  - {id: rst-h05, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "Koramangala ka"], equivalent: "net sales for Koramangala last month"}
+  - {id: rst-h06, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "kyun?"], equivalent: "why did net sales drop last month"}
+  - {id: rst-h07, persona: vp, language: hinglish, turns: ["is mahine net sales", "pichle mahine se compare karo"], equivalent: "net sales this month vs last month"}
+  - {id: rst-h08, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "channel wise dikhao"], equivalent: "net sales by channel last month"}
+  - {id: rst-h09, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "Koramangala ko chhodke"], equivalent: "net sales last month excluding Koramangala"}
+  - {id: rst-h10, persona: vp, language: hinglish, turns: ["pichle quarter orders", "mahine wise"], equivalent: "monthly orders trend last quarter"}

@@ -12,12 +12,6 @@ pack:
                      sla_breach_rate, csat, fcr_rate, reopen_rate, tickets_per_agent, escalations]
   helper_metrics: [sla_breached_tickets, sla_due_tickets, csat_responses_count, satisfied_responses,
                    fcr_tickets, reopened_tickets, active_agents]
-  unsupported_metrics:
-    first_response_minutes: >-
-      MEDIAN(first agent reply - created): the SQL gateway refuses MEDIAN and SQLite has no median
-      aggregate; an average would be a different, outlier-sensitive measure under the card's label
-    resolution_hours: >-
-      MEDIAN(resolved_at - created_at): same reason as first_response_minutes (no median aggregate)
   persona_kpis:
     frontline: [tickets_resolved, first_response_minutes]
     team_lead: [backlog, sla_breach_rate, csat, tickets_per_agent]
@@ -46,9 +40,17 @@ pack:
   golden_breakdown: [support_team, channel, priority, issue_type, agent]
   anomaly: [agent, tickets_drop]
   documents:
-    # The Support SLA policy (first-response targets per priority) governs first_response_minutes,
-    # an unsupported MEDIAN card, so its clause has no measurable threshold and is not generated.
     policies:
+      - id: support_sla_policy
+        title: Support SLA policy
+        heading: "§1 First response target"
+        metric: first_response_minutes
+        dimension: priority
+        comparator: lte
+        period: month
+        breach: 1
+        ask: the first response target
+        rule: "The median first response time of every priority must not exceed {threshold} minutes in any month."
       - id: quality_sop
         title: Quality SOP
         intro: Applies to every agent. QA samples five tickets per agent each week.

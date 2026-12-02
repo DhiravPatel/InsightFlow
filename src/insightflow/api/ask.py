@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from insightflow.api.conversation import ConversationStore
+from insightflow.api.conversation import Conversations, ConversationStore
 from insightflow.api.engines import answer_agentic, answer_rag
 from insightflow.api.export import ExportResult
 from insightflow.api.export import Format as ExportFormat
@@ -140,6 +140,19 @@ def _apply_followup(u: Understanding, fu: FollowUp) -> None:
     root = doc.nodes[doc.root]
     q = doc.nodes[root.base] if isinstance(root, Compare) else root
     assert isinstance(q, MetricQuery)
+    if fu.why:  # IF-SYS-030: "why?" explains the previous answer's metric and period (L6)
+        u.level, u.document, u.clarification = "L6", None, None
+        u.cues = set(u.cues) | {"why"}
+        u.metrics = list(q.metrics[:1])
+        u.dimensions = []
+        u.unknown_terms, u.unmodelled = [], []
+        u.times = [q.time.range] if q.time is not None and q.time.range is not None else []
+        u.metric_confidence = 0.95
+        u.assumptions.append(
+            "follow-up to your previous question: explaining the change in "
+            + q.metrics[0].replace("_", " ")
+        )
+        return
     u.document = doc
     u.metrics = list(q.metrics)
     u.dimensions = list(q.dimensions)
@@ -157,6 +170,7 @@ def _apply_followup(u: Understanding, fu: FollowUp) -> None:
         if q.dimensions
         else "L1"
     )
+    u.assumptions.extend(fu.notes)
     kept = [s for s in ("metric", "dimensions", "filters", "time", "limit") if s not in fu.changed]
     u.assumptions.append(
         "follow-up to your previous question: changed "
@@ -187,6 +201,7 @@ class AskService:
         alerts: AlertSink | None = None,
         differencing: DifferencingMonitor | None = None,
         plugins: PluginRegistry | None = None,
+        conversations: Conversations | None = None,
     ) -> None:
         self.config = config
         self.policy = policy
@@ -210,7 +225,12 @@ class AskService:
         self.alerts = alerts
         self.differencing = differencing
         self.plugins = plugins
-        self.conversations = ConversationStore()
+        cc = config.config.conversations
+        self.conversations: Conversations = conversations or ConversationStore(
+            max_conversations=cc.max_total,
+            ttl_s=cc.ttl_minutes * 60.0,
+            max_per_user=cc.max_per_user,
+        )
 
     # -- planning ---------------------------------------------------------------------
 
@@ -313,7 +333,7 @@ class AskService:
         )
         if conversation_id is not None:
             previous = self.conversations.get(
-                ctx.tenant_id, ctx.user_id, conversation_id, decision.fingerprint
+                ctx.tenant_id, ctx.user_id, conversation_id, decision.fingerprint, _model_key(model)
             )
             fu = resolve_followup(u, nq, previous)
             if fu is not None:
@@ -449,7 +469,12 @@ class AskService:
             and doc is not None
         ):
             self.conversations.put(
-                ctx.tenant_id, ctx.user_id, conversation_id, doc, p.decision.fingerprint
+                ctx.tenant_id,
+                ctx.user_id,
+                conversation_id,
+                doc,
+                p.decision.fingerprint,
+                _model_key(p.model),
             )
         self.audit.append(
             AuditEvent(
@@ -1686,13 +1711,23 @@ class AskService:
             "avg": "the average of",
             "min": "the minimum of",
             "max": "the maximum of",
+            "median": "the median (interpolated) of",
+            "percentile": f"the {round((m.percentile or 0) * 100, 1):g}th percentile "
+            "(interpolated) of",
         }
+        value = (
+            f"{m.duration.end} minus {m.duration.start} in {m.duration.unit}"
+            if m.duration is not None
+            else (m.expression or m.distinct_key or "rows")
+        )
         if m.type == "ratio":
             body = f"{m.numerator} divided by {m.denominator}, computed at the requested grain"
         elif m.type == "derived":
             body = f"the formula {m.expression}"
         else:
-            body = f"{how[m.type]} {m.expression or m.distinct_key or 'rows'}"
+            body = f"{how[m.type]} {value}"
+            if m.type in ("median", "percentile"):
+                body += "; it is not additive, so parts never sum to a total"
         filt = f", counting only rows where {' and '.join(m.filters)}" if m.filters else ""
         unit = f"; unit {m.currency or m.unit}" if m.unit else ""
         owner = f"; owner {m.owner}" if m.owner else ""
@@ -1776,6 +1811,12 @@ def _materially_same(
 
 def _ranking(m: dict[tuple[Any, ...], float | None]) -> list[tuple[Any, ...]]:
     return sorted(m, key=lambda key: (-(m[key] or 0.0), str(key)))
+
+
+def _model_key(model: ResolvedModel) -> str:
+    """The semantic-model version a conversation turn was answered under (IF-SYS-031)."""
+    h = model.model.semantic_model
+    return f"{h.id}:{h.version}"
 
 
 def _ms(t0: float) -> float:

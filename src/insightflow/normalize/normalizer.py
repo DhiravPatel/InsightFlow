@@ -262,7 +262,9 @@ _BASE_WORDS = frozenset(
     values versus very violated vs wala wale wali want wants was we
     week weekly weeks went were what when where which while who whom
     whose why will wise with within without worst would wtd ya year
-    yearly years yesterday ytd""".split()  # noqa: SIM905
+    yearly years yesterday ytd
+    karo kariye karein karna kar dikhao dikhaiye dikha batao bataiye bata dijiye de chahiye
+    """.split()  # noqa: SIM905 (last line: Hinglish request verbs are words, never values)
 ) | frozenset(
     w
     for line in (Path(__file__).parent / "dictionaries" / "english_common.txt")

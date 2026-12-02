@@ -8,8 +8,10 @@ Only the IR is ever compiled; model-written SQL never reaches this module (IF-SY
   columns are never readable here; neither are columns of dimensions the principal may not see.
 * **Joins** (V03): only join-graph edges; unreviewed edges add a warning; fan-out joins are
   rejected when aggregating (ACC-M08). No cross joins, no subqueries (V05).
-* **Aggregations** (V05): count, count_distinct, sum, avg, min, max. Median and percentile are
-  rejected (not portable across SQLite and DuckDB); window functions are never generated.
+* **Aggregations** (V05): count, count_distinct, sum, avg, min, max; median and percentile
+  (continuous, PERCENTILE_CONT) where the source has the aggregate (DuckDB, PostgreSQL, file
+  folders), refused elsewhere (IX.8.2 "dialect-supported"). Certified median / percentile
+  *metrics* work on every source (compiler). Window functions are never generated here.
 * **Row scope:** the policy's org filters are injected on the binding key reached through the
   join graph; a table that cannot reach it is refused (fail closed, IF-POLICY-UNSCOPABLE).
 * **Labelling** (V04): the result is always ``certified = false``.
@@ -169,6 +171,22 @@ class _TableCompiler(_MetricCompiler):
                     raise CompileError("count_distinct needs a column", code="IF-COMPILE-INVALID")
                 agg: exp.Expr = exp.Count(
                     this=exp.Distinct(expressions=[self._column(a.field, joined)])
+                )
+            elif a.fn in ("median", "percentile"):
+                if a.field is None:
+                    raise CompileError(f"{a.fn} needs a column", code="IF-COMPILE-INVALID")
+                if self.opts.dialect not in ("duckdb", "postgres"):
+                    raise CompileError(
+                        f"{a.fn} is not available for uncertified queries on this source; "
+                        "define a median / percentile metric instead",
+                        code="IF-COMPILE-UNSUPPORTED",
+                    )
+                p = 0.5 if a.fn == "median" else float(a.p or 0.5)
+                agg = exp.WithinGroup(
+                    this=exp.PercentileCont(this=exp.Literal.number(repr(p))),
+                    expression=exp.Order(
+                        expressions=[exp.Ordered(this=self._column(a.field, joined))]
+                    ),
                 )
             elif a.fn in AGGREGATIONS:
                 arg = self._column(a.field, joined) if a.field is not None else exp.Star()

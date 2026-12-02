@@ -34,6 +34,12 @@ _SUBJECT: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 
+#: Pronouns that refer back to the previous answer's metric in a follow-up.
+_REFERENCES = frozenset(
+    {"it", "that", "this", "these", "those", "they", "uska", "iska", "yeh", "woh"}
+)
+
+
 def _unmatched_subject(req: Request, template: str) -> str | None:
     """The question's subject phrase when it is not exactly a label or synonym of the parsed
     metric (e.g. "sales per sq ft" parsed as Net sales)."""
@@ -42,6 +48,8 @@ def _unmatched_subject(req: Request, template: str) -> str | None:
     if not m:
         return None
     subject = re.sub(r"[^a-z0-9% ]+", " ", m.group(1)).split()
+    if subject and all(w in _REFERENCES for w in subject):
+        return None  # "why did it drop?": a follow-up already resolved "it" (IF-SYS-030)
     metric = req.model.model.metric(req.metrics[0])
     if metric is None:
         return None

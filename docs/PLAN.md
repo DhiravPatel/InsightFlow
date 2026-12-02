@@ -46,6 +46,8 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M23 | complete; three items need sign-off (ADR-056) | Pinned tiles store IR and re-run under each viewer's policy (manager 2 outlets, VP 5 on one shared tile; ungranted viewer: no data); persona dashboards; dashboard digests as static HTML per recipient; anonymized peer buckets with ≥ 5 peers and no peer identities; warm-up fills the cache under the CPU cap and dashboards then open from cache | Natural-language triggers for dashboards and peer ranking (response-contract route); PNG/PDF rendering |
 | M24 | complete with review hardening (ADR-058); items need sign-off (ADR-057, ADR-058) | Architecture claims U-02/U-03/U-05/RT-05/LG-04/ZC-03/ZC-06 verified by tests (3 defects found and fixed); private adopter cases (EV-06); CSV/Parquet folder sources sealed to their folder, RST 111/111 on both; NF-04 retail calendars matching NRF FY2022-26 and India Apr-Mar default; TX-01..04 in the packs (GST components, aggregator settlement with persona-resolved revenue, payment-mode aliases, optional TDS/e-invoice); eval unchanged, no regressions | Compensation cess (no data); object stores; PNG/PDF digests |
 | M25 | complete; two items need sign-off (ADR-059) | Measured on the 12-pack corpus: citation precision 98.8% (was 82.0%), clarification precision 100% (was 85.3%), abstention recall 100% on 96 L0 cases (was 89.6% on 48), route accuracy 95.7% (was 95.1%), LLM-off accuracy 94.4% (was 93.4%); certified metrics never routed to table SQL (two vocabulary gaps fixed); every corpus case phrased in English and Hinglish, gap 0.2 pts; clarify-or-guess as an owner opt-in | ACC-T09 at 95.7% (fan-out corpus combinations, median metrics); ACC-T06 not measurable out of fold (17 wrong answers); IF-SYS-030 |
+| M26 | complete; two items need sign-off (ADR-060) | `median` / `percentile` metric types (continuous interpolation) on all 7 sources, 855/855 golden tests incl. SUP's two median cards checked against an independent reference; gateway admits only two ranking window shapes; TableQuery median/percentile where native; eval: LLM-off 95.5%, route accuracy 96.7%, hybrid L8 100%, no regressions | Driver split for 'why did the median rise' (no exact decomposition); ACC-T09 0.3 pts short |
+| M27 | complete; two items need sign-off (ADR-061) | Follow-ups: compare with another period, grain/trend, 'why?', pronoun and Hinglish markers on top of slot changes; 40/40 repo conversations (en + Hinglish) equal their standalone answers; conversation state in local SQLite (survives restarts, shared by workers), bound to tenant/user/policy/model version, TTL + caps, forget + purge; eval unchanged, no regressions | No follow-up from document/agentic answers; no HTTP forget route (contract); spec Hinglish follow-ups whose first turn names no metric |
 
 
 ---
@@ -188,6 +190,14 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 ### M25 — Accuracy program *(follows M24; chosen by the user)*
 - **IDs:** ACC-T07, ACC-T08, ACC-T09, ACC-T10, ACC-M01, ACC-M17, ACC-M25.
 - **Exit:** each failing corpus case is grouped by cause; fixes are tested; ACC-T08 and ACC-T10 meet their targets; ACC-M01 is tested across packs; language parity is measured; eval shows no regressions.
+
+### M26 — Median and percentile metrics *(follows M25; chosen by the user)*
+- **IDs:** IF-SYS-034, IF-SYS-036, IF-SYS-103-V05, Part XVI SUP median cards.
+- **Exit:** median / percentile metrics equal an independent reference on every supported source; the gateway admits nothing wider than the ranking shapes; eval shows no regressions.
+
+### M27 — Conversation context *(follows M26; chosen by the user)*
+- **IDs:** IF-SYS-030, IF-SYS-031, Part XIX P34.
+- **Exit:** each follow-up form answers exactly as its standalone equivalent; state persists locally, survives a restart, is shared across workers and never crosses tenant, user, policy or model version; eval shows no regressions.
 
 ---
 

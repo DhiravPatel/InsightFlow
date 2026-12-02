@@ -46,7 +46,7 @@ from insightflow.semantic.calendar import is_retail, retail_bounds
 from insightflow.semantic.expressions import parse_column_ref
 from insightflow.semantic.joins import JoinPath, JoinStep
 from insightflow.semantic.lint import ResolvedMetric, ResolvedModel
-from insightflow.semantic.model import Dimension
+from insightflow.semantic.model import QUANTILE_TYPES, Dimension
 
 COMPILER_VERSION = "metric-compiler/1"
 _FANOUT_SAFE = frozenset({"count_distinct", "min", "max"})
@@ -472,7 +472,30 @@ class _MetricCompiler:
         group_out = (
             ["period"] if self.q.time is not None and self.q.time.grain != "none" else []
         ) + [n for d, _c, kref in dim_cols for n in ((d.id, f"{d.id}__key") if kref else (d.id,))]
-        if pe is None:
+        windowed = self._quantile_windowed(r)
+        if windowed:
+            # Inner stage: one row per value, ranked within its group; nulls are not ranked.
+            parts = [g.copy() for g in group]
+            projections.append(exp.alias_(self._value(r), _q("__v")))
+            projections.append(
+                exp.alias_(
+                    exp.Window(
+                        this=exp.RowNumber(),
+                        partition_by=parts,
+                        order=exp.Order(expressions=[exp.Ordered(this=self._value(r))]),
+                    ),
+                    _q("__rn"),
+                )
+            )
+            projections.append(
+                exp.alias_(
+                    exp.Window(
+                        this=exp.Count(this=exp.Star()), partition_by=[g.copy() for g in group]
+                    ),
+                    _q("__n"),
+                )
+            )
+        elif pe is None:
             agg = self._aggregate(r)
             if alloc is not None:
                 wcol, wtot = self._alloc_weight
@@ -509,7 +532,10 @@ class _MetricCompiler:
                     this=exp.Distinct(expressions=[_col(r.having.entity, r.having.column)])
                 )
                 projections.append(exp.alias_(n, _q("__n")))
-        if privacy is not None:
+        if privacy is not None and windowed:
+            projections.append(exp.alias_(_col(privacy.entity, privacy.column), _q("__pk")))
+            self.privacy_atoms.add(mt.id)
+        elif privacy is not None:
             # OH-07: people behind each cell, used by the executor for small-cell suppression.
             n = exp.Count(this=exp.Distinct(expressions=[_col(privacy.entity, privacy.column)]))
             projections.append(exp.alias_(n, _q(f"{out_name}__n")))
@@ -584,8 +610,22 @@ class _MetricCompiler:
             self.assumptions.append(
                 f"{mt.id} applies its definition filters: " + "; ".join(f.text for f in r.filters)
             )
+        if mt.type in QUANTILE_TYPES:
+            # Quantiles ignore NULLs; filtering them also keeps the small-cell people count to
+            # the rows that make up the value (OH-07) and keeps them out of the ranking.
+            conds.append(exp.Not(this=exp.Is(this=self._value(r), expression=exp.Null())))
         if conds:
             sel = sel.where(exp.and_(*conds))
+        if windowed:
+            outer = exp.select(*[exp.alias_(_col("e", n), _q(n)) for n in group_out])
+            outer = outer.select(exp.alias_(self._aggregate(r), _q(out_name)))
+            if privacy is not None:
+                pk = exp.Count(this=exp.Distinct(expressions=[_col("e", "__pk")]))
+                outer = outer.select(exp.alias_(pk, _q(f"{out_name}__n")))
+            outer = outer.from_(exp.Subquery(this=sel, alias=exp.TableAlias(this=_q("e"))))
+            if group_out:
+                outer = outer.group_by(*[_col("e", n) for n in group_out])
+            return outer
         if group:
             sel = sel.group_by(*group)
         if pe is None:
@@ -765,8 +805,68 @@ class _MetricCompiler:
         self.tables.add(ent.table.lower())
         return [exp.EQ(this=_col(sd.entity, sd.column), expression=exp.Subquery(this=latest))]
 
+    def _value(self, r: ResolvedMetric) -> exp.Expr:
+        """The per-row value a valued metric aggregates (its expression, or its duration)."""
+        if r.duration is not None and r.metric.duration is not None:
+            a, b = r.duration
+            return duration(
+                self.opts.dialect,
+                _col(a.entity, a.column),
+                _col(b.entity, b.column),
+                r.metric.duration.unit,
+            )
+        assert r.expression is not None
+        return _requote(r.expression.ast)
+
+    def _quantile_windowed(self, r: ResolvedMetric) -> bool:
+        """SQLite and MySQL have no percentile aggregate: rank the values in a window and
+        interpolate in an outer stage (``e``)."""
+        return r.metric.type in QUANTILE_TYPES and self.opts.dialect in ("sqlite", "mysql")
+
+    def _quantile(self, r: ResolvedMetric) -> exp.Expr:
+        """Continuous percentile (linear interpolation between the two nearest ranks), the
+        PERCENTILE_CONT definition, on every dialect."""
+        p = 0.5 if r.metric.type == "median" else float(r.metric.percentile or 0.5)
+        if not self._quantile_windowed(r):
+            return exp.WithinGroup(
+                this=exp.PercentileCont(this=exp.Literal.number(repr(p))),
+                expression=exp.Order(expressions=[exp.Ordered(this=self._value(r))]),
+            )
+        # Outer stage over e(__v, __rn, __n): rank lo = floor(p * (n - 1)) + 1.
+        pos = exp.Mul(
+            this=exp.Literal.number(repr(p)),
+            expression=exp.Paren(
+                this=exp.Sub(this=_col("e", "__n"), expression=exp.Literal.number(1))
+            ),
+        )
+        floor: exp.Expr = (
+            exp.Cast(this=pos.copy(), to=exp.DataType.build("INTEGER"))  # pos >= 0: truncation
+            if self.opts.dialect == "sqlite"
+            else exp.Floor(this=pos.copy())
+        )
+        lo = exp.Add(this=floor.copy(), expression=exp.Literal.number(1))
+
+        def at(rank: exp.Expr, value: exp.Expr) -> exp.Expr:
+            return exp.Max(
+                this=exp.Case(
+                    ifs=[exp.If(this=exp.EQ(this=_col("e", "__rn"), expression=rank), true=value)]
+                )
+            )
+
+        v_lo = at(lo.copy(), _col("e", "__v"))
+        v_hi = at(exp.Add(this=lo.copy(), expression=exp.Literal.number(1)), _col("e", "__v"))
+        frac = at(lo.copy(), exp.Sub(this=pos.copy(), expression=floor.copy()))
+        step = exp.Mul(
+            this=frac, expression=exp.Paren(this=exp.Sub(this=v_hi, expression=v_lo.copy()))
+        )
+        return exp.Add(
+            this=v_lo, expression=exp.Coalesce(this=step, expressions=[exp.Literal.number(0)])
+        )
+
     def _aggregate(self, r: ResolvedMetric) -> exp.Expr:
         t = r.metric.type
+        if t in QUANTILE_TYPES:
+            return self._quantile(r)
         if r.duration is not None and r.metric.duration is not None:
             a, b = r.duration
             span = duration(

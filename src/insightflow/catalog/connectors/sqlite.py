@@ -40,6 +40,7 @@ from insightflow.errors import ConnectorError, ExecutionError
 QUERY_FUNCTIONS = frozenset(
     {
         "count",
+        "row_number",  # percentile ranking (M26); the gateway admits only that window shape
         "sum",
         "total",
         "avg",

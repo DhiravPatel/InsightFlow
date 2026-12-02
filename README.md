@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 15 (M25: accuracy program — document routing and citation precision, abstention on what the data does not record, clarify-or-guess, semantic layer first, Hinglish parity).**
+**Status: Phase 17 (M27: conversation context — follow-up questions that remember, locally).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -31,6 +31,18 @@ Phase 4 adds:
   They draft IR only: closed schema, values grounded through the value index, at most two
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
+
+Phase 17 makes **follow-up questions** work like a conversation: "and last month?", "only the
+top 3", "compare it with last year", "show it monthly", "why?", "same for Koramangala", in
+English and Hinglish ("aur orders?", "kyun?", "pichle mahine se compare karo"). Each follow-up
+gives exactly the answer the full question would. The state is kept in the local metadata store
+(`privacy.persist_conversations`), so it survives restarts and is shared by sidecar workers, and
+it is never visible to another user, policy or model version.
+
+Phase 16 adds **median and percentile metrics** (`type: median`, `type: percentile` with
+`percentile: 0.9`): first-response time, p90 delivery time and similar KPIs, computed the same
+way (continuous interpolation) on SQLite, DuckDB, CSV/Parquet folders, PostgreSQL and MySQL,
+and checked against an independent reference on all of them.
 
 Phase 15 raises measured accuracy on the 12-pack golden corpus (no model enabled):
 

@@ -1,0 +1,15 @@
+# IF-SYS-030 follow-up corpus, written for this repo (not drawn from the spec). Each
+# conversation's last answer must equal the answer to `equivalent`, asked on its own.
+conversations:
+  - {id: rtl-c01, persona: vp, language: en, turns: ["net sales last month", "and this month?"], equivalent: "net sales this month"}
+  - {id: rtl-c02, persona: vp, language: en, turns: ["net sales last month", "by store"], equivalent: "net sales by store last month"}
+  - {id: rtl-c03, persona: vp, language: en, turns: ["net sales by store last month", "only the top 2"], equivalent: "top 2 stores by net sales last month"}
+  - {id: rtl-c04, persona: vp, language: en, turns: ["net sales last month", "what about units sold?"], equivalent: "units sold last month"}
+  - {id: rtl-c05, persona: vp, language: en, turns: ["net sales this month", "compare it with last month"], equivalent: "net sales this month vs last month"}
+  - {id: rtl-c06, persona: vp, language: en, turns: ["net sales last month", "why?"], equivalent: "why did net sales drop last month"}
+  - {id: rtl-c07, persona: vp, language: en, turns: ["net sales last quarter", "show it monthly"], equivalent: "monthly net sales trend last quarter"}
+  - {id: rtl-c08, persona: vp, language: en, turns: ["net sales by store last month", "what about gross margin?"], equivalent: "gross margin by store last month"}
+  - {id: rtl-h01, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "aur is mahine?"], equivalent: "net sales this month"}
+  - {id: rtl-h02, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "store wise"], equivalent: "net sales by store last month"}
+  - {id: rtl-h03, persona: vp, language: hinglish, turns: ["pichle mahine net sales", "kyun?"], equivalent: "why did net sales drop last month"}
+  - {id: rtl-h04, persona: vp, language: hinglish, turns: ["is mahine net sales", "pichle mahine se compare karo"], equivalent: "net sales this month vs last month"}

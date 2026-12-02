@@ -800,6 +800,11 @@ def _cmd_run_job(args: argparse.Namespace) -> int:
     if now.tzinfo is None:
         print("error: --now must include a UTC offset", file=sys.stderr)
         return EXIT_FAIL
+    if args.job == "purge-conversations":  # IF-SYS-031: drop expired follow-up state
+        with _client(args) as client:
+            n = client.purge_conversations()
+        print(f"purge-conversations: {n} expired conversations removed")
+        return EXIT_OK
     if args.job == "warm-cache":  # IF-SYS-112-V04: persona tiles into the cache, CPU-capped
         with _client(args) as client:
             rep = client.warm_cache(now=now)
@@ -1066,10 +1071,11 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p.set_defaults(func=_cmd_mcp_serve)
 
     p = sub.add_parser(
-        "run-job", help="run a scheduled job: digest:<id>, warm-cache, or --due (T4)"
+        "run-job",
+        help="run a scheduled job: digest:<id>, warm-cache, purge-conversations, or --due (T4)",
     )
     common(p)
-    p.add_argument("job", nargs="?", help="digest:<id> or warm-cache")
+    p.add_argument("job", nargs="?", help="digest:<id>, warm-cache or purge-conversations")
     p.add_argument("--due", action="store_true", help="run every digest due in the last 24 h")
     p.add_argument("--now", help="ISO time with offset (default: now); for replays and tests")
     p.add_argument("--force", action="store_true", help="re-send already delivered periods")

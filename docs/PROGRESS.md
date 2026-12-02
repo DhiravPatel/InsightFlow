@@ -1,6 +1,139 @@
 # Progress
 
-## Current state: Phase 15 (M25, accuracy program) complete, awaiting review. The user commits.
+## Current state: Phase 17 (M27, conversation context) complete, awaiting review. The user commits.
+
+Date: 2026-12-02. Same host. M26 (Phase 16, below) is also still uncommitted.
+- **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`
+  OK). No new dependencies.
+- **New:** migration 0009 (`conversation_turns`), config `conversations`, `run-job
+  purge-conversations`, and `client.forget_conversations` / `purge_conversations`.
+
+### What Phase 17 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Follow-up forms (IF-SYS-030) | `understand/followup.py`, `api/ask.py` | Compare with another period (equal elapsed time; "last year" = same period last year). Grain and trend ("show it monthly", "mahine wise"). "Why?" / "kyun?" as an L6 plan. Pronoun and Hinglish markers. These come on top of time, metric, breakdown, filter and top-N changes. |
+| Agent subject | `agent/runner.py` | "why did it drop?" uses the metric the follow-up resolved, not the word "it". |
+| Hinglish words | `normalize/normalizer.py` | Request verbs (karo, dikhao, batao…) are words, not values ("karo" no longer matches a captain named Karan). |
+| Persisted state (IF-SYS-031) | `api/conversation.py`, migration 0009, `api/client.py` | Local SQLite when `privacy.persist_conversations` (the default); memory otherwise. Survives restarts and is shared by clients on one catalog. Bound to tenant, user, policy fingerprint and model version. Re-validated on resume. TTL, per-user and total caps. Forget (audited) and purge. |
+| Corpus and scoring | `packs/rst/conversations.yaml` (28), `packs/rtl/conversations.yaml` (12), `eval/runner.py` | The last answer must equal the standalone equivalent (rows or KPIs, status, route family; identical diagnosis for "why?"). |
+
+### Measured results (this machine, 2026-12-02)
+
+| Check | Result |
+|---|---|
+| Follow-up conversations (eval) | **40/40**: en 26/26, Hinglish 14/14. Each equals its standalone answer. |
+| Conversation tests | `tests/integration/api/test_conversation_context.py` **11 passed**: corpus, restart, two clients, memory-only mode, nothing but the IR stored, policy/model/user/tenant binding, expiry, caps, tampered row, forget, purge CLI, why-guard, thread reset. |
+| Eval `make eval` | EV-05 **no regressions**. LLM-off 95.5%, route 96.7%, citation 98.8%, clarification 100%, abstention 100%, en/hinglish gap 0.2 pts (unchanged from M26). |
+| Python suite `make test-offline` | **1438 passed**, 0 failed, 3 errors (the pnpm store), 8 min 6 s. |
+| Gates | ruff, format and `mypy --strict` (177 files) clean; contract OK; licences 92 allowed; `make doctor` PASS. TypeScript gates not run (pnpm store). |
+
+### Honesty notes
+
+- **The corpus:** the 40 follow-up conversations were written for this repo (RST and RTL),
+  and the fixes were made against them. The spec's own P34 corpus is unchanged. Its 12
+  Hinglish follow-ups still fail, because their first turn names no metric.
+- **What is stored:** state is written only after semantic answers. A follow-up to a
+  document or agentic answer is read on its own (ADR-061 item 4).
+- **No HTTP forget route:** forgetting is not available over HTTP. That would change the
+  sidecar contract.
+- **Timing:** the eval's wall time per phrasing (p50) was 25.8 ms, against 23.0 ms in M26.
+  Persisting conversation turns adds a small SQLite write per conversational ask; the rest is
+  run-to-run variation that was not isolated.
+
+### Known failures
+
+- **3 release-dry-run tests error:** `pnpm licenses list` fails on the damaged global pnpm
+  store. Run `pnpm install --force`, then `make ts-licences`, `make ts-test-offline` and
+  `tests/integration/test_release_dry_run.py`.
+
+### Decisions awaiting sign-off
+
+- **ADR-061 item 1:** persisted conversation state by default.
+- **ADR-061 item 4:** an HTTP forget route, if wanted.
+- **Earlier:** ADR-060 items 2 and 4; ADR-059 items 4 and 5; ADR-058 items 2, 4 and 6;
+  ADR-057 items 3, 5 and 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 18:
+- calibration on a larger corpus, so that ACC-T06 is measurable out of fold again;
+- the NL dashboard / peer contract additions (ADR-056);
+- follow-ups after document and agentic answers.
+
+## Phase 16 (complete): M26, median and percentile metrics
+
+Date: 2026-12-01. Same host.
+- **Unchanged:** the response schema and IR schema (`make contract-check` OK). No new
+  dependencies.
+- **Semantic model (additive):** metric types `median` and `percentile`, and the field
+  `percentile`.
+- **SUP pack:** its two MEDIAN cards are now real metrics, and the Support SLA policy
+  clause is generated.
+
+### What Phase 16 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Quantile metrics | `semantic/model.py`, `compile/compiler.py` | `median` and `percentile` over an expression or a duration. Continuous interpolation (PERCENTILE_CONT) on every source. Never additive. NULL values excluded. |
+| Native path | `compile/compiler.py` | DuckDB, file folders and PostgreSQL: `QUANTILE_CONT` and `PERCENTILE_CONT … WITHIN GROUP`. |
+| Windowed path | `compile/compiler.py`, `catalog/connectors/sqlite.py` | SQLite and MySQL: values ranked in an inner stage, interpolated in an outer stage (the `per_entity` shape). |
+| Gateway | `compile/gateway.py` | Admits only `ROW_NUMBER()` with an ordering, `COUNT(*)` windows without frames, and `PERCENTILE_CONT` with a literal fraction. |
+| Uncertified queries | `compile/table.py` | `TableQuery` median and percentile where the source has them (IX.8.2 "dialect-supported"). |
+| Reference | `packs/refcalc.py`, `packs/declarative/reference.py` | An independent Python quantile for golden tests. |
+| SUP pack | `packs/sup/model.yaml`, `pack.yaml` | `first_response_minutes` and `resolution_hours` as medians; "response time" ambiguous between them; SLA policy clause. |
+| Definitions | `api/ask.py` | "How is X defined?" names median and percentile, describes durations, and no longer says "the sum of rows" for duration metrics. |
+
+### Measured results (this machine, 2026-12-01)
+
+| Check | Result |
+|---|---|
+| Compatibility matrix `make compat` | **855/855** golden tests on each of SQLite, DuckDB, CSV folder, Parquet folder, PostgreSQL 14, PostgreSQL 18 and MySQL 9.5. SUP is 54/54 (was 48), including the 6 median tests, against the independent reference. |
+| Quantile tests | `tests/unit/compile/test_quantile_metrics.py` **19 passed**: SQLite (windowed) and DuckDB (native) equal the reference on scalar, breakdown, monthly trend, filter, empty window and small-cell counts. The gateway passes all 4 dialects and refuses 6 other window and percentile shapes. |
+| Eval `make eval` | EV-05 **no regressions**; 30 newly passing cases locked into the baseline, none lost. See the table below. |
+| Python suite `make test-offline` | **1427 passed**, 0 failed, 3 errors (the pnpm store, see "Known failures"), 20 min. |
+| Gates | ruff, format and `mypy --strict` (177 files) clean; contract OK; licences 92 allowed; `make doctor` PASS. TypeScript gates not run (pnpm store). |
+
+| Eval measure | M25 | M26 | Target |
+|---|---|---|---|
+| ACC-T01 LLM-off accuracy, L1-L5 | 94.4% | **95.5%** (2461/2578) | ≥ 70% |
+| ACC-T09 route accuracy | 95.7% | **96.7%** (3066/3170) | ≥ 97%: 0.3 pts short |
+| ACC-T05 hybrid, L8 | 97.9% | **100%** (96/96) | ≥ 90% |
+| Result match, L1-L5 | 90.6% | 91.7% (2308/2518) | (Tier 1 target) |
+| ACC-T10 citation precision | 98.8% | 98.8% (84/85) | ≥ 98% |
+| ACC-T07 / ACC-T08 | 100% / 100% | 100% (60/60) / 100% (96/96) | ≥ 80% / ≥ 98% |
+
+### Honesty notes
+
+- **"Why did the median rise?"** 4 L6 phrasings answer that the metric cannot be
+  decomposed. No exact driver split exists for a median, and an approximate one would
+  present unverifiable drivers (ADR-060 item 5).
+- **Timing:** the eval's wall time per phrasing (p50) was 23.0 ms, against 17.3 ms in M25,
+  on the same corpus size. Part of it is the extra SUP median queries; the rest is
+  unexplained. It was not investigated beyond that.
+- **ACC-T06:** still not measurable out of fold. 17 of 2808 answers are wrong;
+  in-sample (optimistic) it is 3/2330.
+
+### Known failures
+
+- **3 release-dry-run tests error:** `pnpm licenses list` fails on the damaged global pnpm
+  store. Run `pnpm install --force`, then `make ts-licences`, `make ts-test-offline` and
+  `tests/integration/test_release_dry_run.py`.
+
+### Decisions awaiting sign-off
+
+- **ADR-060 item 2:** the gateway admits two window shapes.
+- **ADR-060 item 4:** the SUP median metrics and the SLA clause.
+- **Earlier:** ADR-059 items 4 and 5; ADR-058 items 2, 4 and 6; ADR-057 items 3, 5 and 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 17:
+- conversation context resolution (IF-SYS-030);
+- calibration on a larger corpus, to make ACC-T06 measurable again;
+- the NL dashboard / peer contract additions (ADR-056).
+
+## Phase 15 (complete): M25, accuracy program
 
 Date: 2026-12-01. Same host. The M24 review hardening (Phase 14 entry below) is also still
 uncommitted.

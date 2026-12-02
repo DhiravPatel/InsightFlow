@@ -29,7 +29,7 @@ Record = dict[str, Any]
 @dataclass(frozen=True, slots=True)
 class Atomic:
     source: str
-    agg: str  # sum | count | count_distinct | entity_count | entity_sum
+    agg: str  # sum | count | count_distinct | avg | min | max | median | percentile | entity_*
     keep: Callable[[Record], bool]
     value: Callable[[Record], Any] | None = None  # sum value, distinct key or entity value
     entity: Callable[[Record], Any] | None = None  # entity key for entity_* aggregations
@@ -47,6 +47,8 @@ class Atomic:
     now: datetime | None = None
     #: Read point-in-time state at the window start instead of its end.
     snapshot_at_start: bool = False
+    #: median / percentile: the fraction (continuous interpolation, PERCENTILE_CONT).
+    q: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +108,7 @@ def atomic(
                 v = a.value(r)
                 ents[k] = v if k not in ents or ents[k] is None else max(ents[k], v)
             continue
-        if a.agg in ("avg", "min", "max"):
+        if a.agg in ("avg", "min", "max", "median", "percentile"):
             assert a.value is not None
             v = a.value(r)
             vals.setdefault(g, [])
@@ -131,6 +133,8 @@ def atomic(
             acc[g] = None
         elif a.agg == "avg":
             acc[g] = sum(xs, Decimal(0)) / len(xs)
+        elif a.agg in ("median", "percentile"):
+            acc[g] = _quantile(xs, a.q if a.q is not None else 0.5)
         else:
             acc[g] = min(xs) if a.agg == "min" else max(xs)
     for g, ents in per.items():
@@ -142,6 +146,16 @@ def atomic(
     if not dims and () not in acc:
         acc[()] = 0 if a.agg in ("count", "count_distinct", "entity_count") else None
     return acc
+
+
+def _quantile(xs: list[Decimal], q: float) -> Decimal:
+    """Linear interpolation between the two closest ranks (the PERCENTILE_CONT definition),
+    written independently of the compiler's SQL."""
+    ys = sorted(xs)
+    pos = Decimal(str(q)) * (len(ys) - 1)
+    lo = int(pos)  # pos >= 0
+    hi = min(lo + 1, len(ys) - 1)
+    return ys[lo] + (pos - lo) * (ys[hi] - ys[lo])
 
 
 def _shared(value: Callable[[Record], Any]) -> Callable[[Record], Any]:

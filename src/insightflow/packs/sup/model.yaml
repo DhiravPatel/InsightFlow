@@ -46,6 +46,34 @@ metrics:
     direction: up_good
     additive: true
     plausible_range: {min: 0}
+  # M26: MEDIAN cards (Part XVI SUP), continuous median of each ticket's duration.
+  - id: first_response_minutes
+    label: First response time (median, min)
+    synonyms: [FRT, response time, first response time, first reply time]
+    owner: support_owner
+    type: median
+    entity: tickets
+    duration: {start: tickets.created_at, end: tickets.first_reply_at, unit: minutes}
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 100000}
+  - id: resolution_hours
+    label: Resolution time (median, h)
+    # "response time" is also read as resolution time by some teams (GC-SUP-0095: clarify).
+    synonyms: [TTR, time to resolve, resolution time, response time]
+    owner: support_owner
+    type: median
+    entity: tickets
+    duration: {start: tickets.created_at, end: tickets.resolved_at, unit: hours}
+    time: {column: tickets.created_at, timezone: Asia/Kolkata}
+    calendar: fiscal_in
+    unit: duration
+    direction: down_good
+    additive: false
+    plausible_range: {min: 0, max: 10000}
   - id: backlog
     label: Open backlog
     synonyms: [pending tickets, open tickets, tickets, backlog]
@@ -210,4 +238,4 @@ dimensions:
   - {id: channel, label: Channel, column: tickets.channel, synonyms: [email/chat/phone/WhatsApp, contact channel], indexable: true}
   - {id: priority, label: Priority, column: tickets.priority, synonyms: [P1/P2, severity], indexable: true}
   - {id: issue_type, label: Issue type, column: tickets.issue_type, synonyms: [category, reason, topic], indexable: true}
-ambiguous_terms: [tickets]
+ambiguous_terms: [tickets, response time]

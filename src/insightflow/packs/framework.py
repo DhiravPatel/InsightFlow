@@ -340,6 +340,16 @@ class Pack:
         out: dict[str, dict[str, str]] = doc.get("phrasings", {})
         return out
 
+    def conversations(self) -> list[dict[str, Any]]:
+        """IF-SYS-030: multi-turn follow-up cases written for this repo (conversations.yaml)."""
+        path = self.path / "conversations.yaml"
+        if not path.is_file():
+            return []
+        out: list[dict[str, Any]] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(
+            "conversations", []
+        )
+        return out
+
     def doc_questions(self) -> list[dict[str, Any]]:
         path = self.path / "doc_questions.yaml"
         if path.is_file():

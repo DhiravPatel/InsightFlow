@@ -2238,3 +2238,91 @@ was changed. Measured results are in `docs/PROGRESS.md`.
      counted as failures and listed, not excluded.
    - **Hinglish follow-ups:** twelve Hinglish follow-ups fail because Part XVII's first
      turn names no metric ("is hafte warehouse wise"). No metric is guessed.
+
+## ADR-060 — Median and percentile metrics (M26)
+
+**Status:** accepted. Items 2 and 4 need sign-off.
+
+1. **Definition.**
+   - **Metric types:** `type: median` and `type: percentile` (with `percentile: 0.9` for
+     p90) over an `expression` or a `duration`.
+   - **Interpolation:** continuous, as in `PERCENTILE_CONT`: linear interpolation between the
+     two closest ranks. Every source returns the same number, and `refcalc` checks it with
+     an implementation written separately from the SQL.
+   - **Rules:** quantile metrics are never additive (`additive: true` is a model error) and
+     do not combine with `per_entity`, `allocate` or `snapshot`. NULL values are excluded.
+2. **Compilation per source (needs sign-off for the gateway change).**
+   - **Native:** DuckDB (and file folders) and PostgreSQL use the native aggregate
+     (`QUANTILE_CONT` and `PERCENTILE_CONT … WITHIN GROUP`).
+   - **Windowed:** SQLite and MySQL have none, so the compiler ranks the values with
+     `ROW_NUMBER() OVER (PARTITION BY <groups> ORDER BY v)` and `COUNT(*) OVER (PARTITION
+     BY <groups>)` in an inner stage, then interpolates in an outer stage. This is the same
+     two-stage shape as `per_entity` metrics. Integer truncation stands in for `FLOOR` on
+     SQLite, because its math functions are optional.
+   - **Gateway, before:** it refused every window function.
+   - **Gateway, now:** it admits exactly those two shapes, with no frame clause, no named
+     window and no other window function, plus `PERCENTILE_CONT` with a literal fraction
+     and an ordering. Anything else is still refused (tested).
+   - **SQLite authorizer:** it adds `row_number` to its function allow-list.
+3. **Uncertified table queries (IX.8.2 "median (dialect-supported)").** `TableQuery`
+   median / percentile compile where the source has the aggregate (DuckDB, PostgreSQL) and
+   are refused elsewhere with a pointer to defining a metric. Window ranking is kept out of
+   the uncertified path.
+4. **SUP pack (needs sign-off).**
+   - **Metrics:** `first_response_minutes` and `resolution_hours` are now real median
+     metrics, defined as in their Part XVI cards with no default filters.
+   - **Golden tests:** the pack gains 6, making 54.
+   - **"Response time":** an ambiguous term between the two (GC-SUP-0095).
+   - **Support SLA policy:** its first-response clause is now generated, so the L8 breach
+     question has a measurable threshold.
+5. **Not built.** "Why did the median rise?" (L6) answers that the metric cannot be
+   decomposed. A median is neither additive nor a ratio, so no exact driver split exists,
+   and an approximate one would present unverifiable drivers.
+
+## ADR-061 — Conversation context and conversation state (M27)
+
+**Status:** accepted. Items 1 and 4 need sign-off.
+
+1. **Persisted state (IF-SYS-031; needs sign-off).**
+   - **Where:** `privacy.persist_conversations` (default `true`, as in VIII.7) now does what
+     it says. The last answered IR of each conversation is kept in the local metadata store
+     (migration 0009, `conversation_turns`). Follow-ups therefore survive a restart and work
+     across sidecar workers sharing `catalog.db`. With `false` the bounded in-memory store is
+     used, as before.
+   - **What is kept:** only the IR, which can include filter values such as member names. No
+     question text, no result rows.
+   - **When a turn is resumed:** only by the same tenant and user, under the same policy
+     fingerprint and semantic-model `id:version`. Stored IR is re-validated against the
+     closed schema before reuse; a row that fails is dropped.
+   - **Limits:** `conversations.ttl_minutes` (default 30), `max_per_user` (50) and
+     `max_total` (10,000), applied on every write.
+   - **Removing state:** `run-job purge-conversations` removes expired turns.
+     `client.forget_conversations(ctx[, id])` lets a person delete their own state, and it
+     is audited.
+2. **Follow-ups (IF-SYS-030).** Beyond slot changes (time, metric, breakdown, filter,
+   top N):
+   - **Another period:** "compare it with last month" or "pichle mahine se compare karo"
+     builds a Compare of the previous query with the new period. A running period is
+     compared on equal elapsed time (ACC-M12). "Compare with last year" after a month,
+     quarter, week or day question means the same period last year, and the answer says so.
+   - **A grain:** "show it monthly", "mahine wise" or "as a trend" sets a grain on the
+     previous window. A bare "trend" uses the parser's rule.
+   - **"Why?":** "why?", "kyun?" or "why did it drop?" explains the previous answer's metric
+     and period (L6). It applies only when every word comes from a small set, so "why do
+     customers prefer blue?" stays an unanswerable question of its own. The agent accepts
+     "it" or "that" as the subject in a follow-up.
+   - **Markers:** pronoun and Hinglish markers (it, that, uska, iska, also, bhi, compare…),
+     and Hinglish request verbs (karo, dikhao, batao…), are known words. They are no longer
+     fuzzy-matched to member names: "karo" used to match a captain called Karan.
+3. **Measurement.**
+   - **The corpus:** `conversations.yaml` (RST 28, RTL 12, English and Hinglish, written for
+     this repo).
+   - **The check:** each conversation's last answer must equal the answer to the same
+     question asked on its own by the same principal: rows or KPIs, status, route family,
+     and, for "why?", the identical diagnosis. It is scored in `insightflow eval run`.
+4. **Not built.**
+   - **No HTTP route** for forgetting conversations. That would change the sidecar's OpenAPI
+     contract, which needs approval (needs sign-off if wanted).
+   - **No state after other answers:** follow-ups after a document or agentic answer do not
+     start from that answer. Conversation state is written only for semantic answers, as
+     before.

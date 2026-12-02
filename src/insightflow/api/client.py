@@ -26,6 +26,7 @@ import yaml
 
 from insightflow.api import dashboards as dash
 from insightflow.api.ask import AskService
+from insightflow.api.conversation import Conversations, PersistentConversationStore
 from insightflow.api.export import ExportResult
 from insightflow.api.peers import PeerBenchmark
 from insightflow.api.peers import benchmark as _peer_benchmark
@@ -288,10 +289,43 @@ class InsightFlow:
             alerts=self.alerts,
             differencing=self.differencing,
             plugins=self.plugins,
+            conversations=self._conversation_store(store),
         )
         latest = store.latest_calibration("*")
         if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active
             self._service.calibration = Calibration.from_json(latest[1])
+
+    def _conversation_store(self, store: MetadataStore) -> Conversations | None:
+        """IF-SYS-031: local SQLite when ``privacy.persist_conversations`` (the default), so
+        follow-ups survive restarts and work across sidecar workers; memory otherwise."""
+        cfg = self._loaded.config
+        if not cfg.privacy.persist_conversations:
+            return None  # AskService builds the in-memory store
+        cc = cfg.conversations
+        return PersistentConversationStore(
+            store,
+            ttl_s=cc.ttl_minutes * 60.0,
+            max_per_user=cc.max_per_user,
+            max_total=cc.max_total,
+        )
+
+    def forget_conversations(self, ctx: UserContext, conversation_id: str | None = None) -> int:
+        """Delete the caller's own conversation state (one conversation, or all of them)."""
+        self._require_open()
+        ctx = self._ctx(ctx)
+        assert self._service is not None
+        n = self._service.conversations.forget(ctx.tenant_id, ctx.user_id, conversation_id)
+        self._audit_event(ctx, "conversation.forget", "ok", {"conversations": n})
+        return n
+
+    def purge_conversations(self) -> int:
+        """Remove expired conversation state (operator maintenance: ``run-job
+        purge-conversations``). Only expired turns go; nothing of any principal is read."""
+        self._require_open()
+        assert self._service is not None
+        n = self._service.conversations.purge()
+        log.info("conversations.purged", extra={"event": "conversations.purged", "count": n})
+        return n
 
     def _audit_alias(self, change: dict[str, Any]) -> None:
         if self._audit is not None:

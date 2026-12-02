@@ -45,6 +45,15 @@ class PrivacyConfig(_Strict):
     min_group_size: int = Field(default=5, ge=1)  # OH-07 small-cell suppression
 
 
+class ConversationsConfig(_Strict):
+    """Follow-up state (IF-SYS-031). Persisted in the local metadata store when
+    ``privacy.persist_conversations`` is true, otherwise kept in memory."""
+
+    ttl_minutes: int = Field(default=30, ge=1, le=7 * 24 * 60)
+    max_per_user: int = Field(default=50, ge=1, le=10_000)
+    max_total: int = Field(default=10_000, ge=1, le=10_000_000)
+
+
 class RuntimeConfig(_Strict):
     max_concurrent_queries: int = Field(default=4, ge=1, le=256)
     max_query_seconds: float = Field(default=30, gt=0, le=3600)
@@ -338,6 +347,7 @@ class InsightFlowConfig(_Strict):
     profile: Profile = "zero_cost"
     mode: Mode = "embedded"
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    conversations: ConversationsConfig = Field(default_factory=ConversationsConfig)
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)

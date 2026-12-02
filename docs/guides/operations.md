@@ -131,6 +131,21 @@ file. A pinned `now` without an offset (`--now 2026-11-01`) is read in each case
 principal's timezone. The run never opens the live answer cache, so it is safe next to a
 running app. Run it after model or policy changes.
 
+## Conversation state (IF-SYS-031)
+
+Follow-ups ("and last month?", "compare it with last year", "why?") use the last answered plan
+of a conversation. With `privacy.persist_conversations: true` (the default) it is kept in the
+local metadata store, so follow-ups survive restarts and work across sidecar workers that share
+`catalog.db`; with `false` it stays in memory.
+
+- **What is kept:** the plan only (metrics, breakdowns, filters, period), never question text or
+  results. A plan can contain filter values such as an outlet name.
+- **Who can resume it:** the same tenant and user, under the same policy and semantic-model
+  version; anything else starts afresh.
+- **Limits:** `conversations: {ttl_minutes: 30, max_per_user: 50, max_total: 10000}`.
+- **Cleanup:** schedule `insightflow run-job purge-conversations --config insightflow.yaml`
+  (e.g. hourly). A user's own state is deleted with `client.forget_conversations(ctx)`.
+
 ## Source outages and slow queries
 
 - **Server down or restarting:** asks return `status: failed` with "The data source could not

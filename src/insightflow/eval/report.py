@@ -172,10 +172,22 @@ def _headline(s: dict[str, Any]) -> list[tuple[str, str, str]]:
             _parity_text(s.get("ACC-M25_paraphrase_parity")),
             "equal accuracy across phrasing",
         ),
+        (
+            "IF-SYS-030 follow-up conversations (last answer = standalone equivalent)",
+            _followups(s.get("IF-SYS-030_follow_ups")),
+            "",
+        ),
         ("IR slot accuracy (all scored slots)", _pct(s["slot_accuracy"]), ""),
         ("Chart shape accuracy", _pct(s["chart_accuracy"]), ""),
         ("Paid calls", str(s["cost"]["paid_calls"]), "0 (EV-07)"),
     ]
+
+
+def _followups(f: dict[str, Any] | None) -> str:
+    if not f or not f["all"]["n"]:
+        return "not measured"
+    per = ", ".join(f"{lang} {_pct(r)}" for lang, r in f["by_language"].items())
+    return f"{_pct(f['all'])} ({per})"
 
 
 def _parity_text(p: dict[str, Any] | None) -> str:

@@ -301,6 +301,7 @@ class _Builder:
             snapshot=self._snapshot(r),
             now=self.ds.now,
             snapshot_at_start=bool(mt.snapshot and mt.snapshot.at == "start"),
+            q=0.5 if mt.type == "median" else mt.percentile,
             **kw,
         )
 
