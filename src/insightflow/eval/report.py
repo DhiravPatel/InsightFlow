@@ -127,7 +127,7 @@ def _headline(s: dict[str, Any]) -> list[tuple[str, str, str]]:
         ),
         (
             "ACC-T06 confident-wrong (out-of-fold calibration)",
-            f"{t06['confident_wrong']}/{t06['answered']}"
+            _t06(t06, s.get("calibration_study"))
             if t06.get("calibrated_answers")
             else (
                 "not measurable out of fold: too few wrong answers to fit each fold "
@@ -181,6 +181,23 @@ def _headline(s: dict[str, Any]) -> list[tuple[str, str, str]]:
         ("Chart shape accuracy", _pct(s["chart_accuracy"]), ""),
         ("Paid calls", str(s["cost"]["paid_calls"]), "0 (EV-07)"),
     ]
+
+
+def _t06(t: dict[str, Any], study: dict[str, Any] | None) -> str:
+    out = f"{t['confident_wrong']}/{t['answered']}"
+    ci = t.get("confident_wrong_ci95")
+    if ci and t["answered"]:
+        rate = 100 * t["confident_wrong"] / t["answered"]
+        out += f" ({rate:.2f}%, 95% CI {100 * ci[0]:.2f}-{100 * ci[1]:.2f}%)"
+    out += f"; {t['calibrated_answers']} calibrated, {t['high_band_answers']} high-band"
+    hp, hci = t.get("high_band_precision"), t.get("high_band_precision_ci95")
+    if hp is not None and hci:
+        lo, hi = 100 * hci[0], 100 * hci[1]
+        out += f", high-band precision {100 * hp:.1f}% (95% CI {lo:.1f}-{hi:.1f}%)"
+    out += f"; {t.get('folds', 2)}-fold by case"
+    if study:
+        out += f"; pooled over {len(study['variants'])} fixture variants"
+    return out
 
 
 def _followups(f: dict[str, Any] | None) -> str:

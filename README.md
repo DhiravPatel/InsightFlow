@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 17 (M27: conversation context — follow-up questions that remember, locally).**
+**Status: Phase 18 (M28: calibrated confidence — "high" measured to mean high).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -31,6 +31,12 @@ Phase 4 adds:
   They draft IR only: closed schema, values grounded through the value index, at most two
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
+
+Phase 18 measures what "high confidence" is worth. On 11,230 golden-corpus answers, pooled
+over four fixture variants and evaluated out of fold, 0.25% were wrong with a high band (95% CI
+0.17–0.36%; release target ≤ 0.5%). A calibration fitted on that corpus ships with the release
+(`confidence.builtin_calibration: true`, off by default). Adopters can fit their own from
+private cases (`eval private --fit-calibration`) and install it through the governed path.
 
 Phase 17 makes **follow-up questions** work like a conversation: "and last month?", "only the
 top 3", "compare it with last year", "show it monthly", "why?", "same for Koramangala", in

@@ -33,6 +33,11 @@ eval:
 	scripts/run-offline.sh $(PY) -m insightflow.cli.main eval run --out .insightflow/eval \
 		--baseline tests/golden/eval_baseline.json --waivers tests/golden/eval_waivers.txt
 
+## eval-calibration: ACC-T06 study: the corpus on 4 fixture variants, pooled, 5-fold by case (slow)
+eval-calibration:
+	scripts/run-offline.sh $(PY) -m insightflow.cli.main eval run --out .insightflow/eval-calibration \
+		--variant 7:tiny --variant 1009:tiny --variant 42:small
+
 ## eval-baseline: refresh the committed baseline after an intended change (review the diff!)
 eval-baseline:
 	$(RUN) insightflow eval run --out .insightflow/eval

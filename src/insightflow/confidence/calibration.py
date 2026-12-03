@@ -14,6 +14,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 MIN_SUPPORT = 30
 #: A fit that has seen (almost) no wrong answers cannot say where errors happen; it would
@@ -64,6 +65,12 @@ class Calibration:
     blocks: dict[str, list[tuple[float, float, int]]] = field(default_factory=dict)
     support: dict[str, int] = field(default_factory=dict)
     ece_by_route: dict[str, float] = field(default_factory=dict)
+    #: Where the fit came from (shown in confidence reasons): e.g. "golden corpus (builtin)".
+    source: str = ""
+    #: Lowest raw score seen per route. Isotonic regression says nothing below it (a score
+    #: no fitted answer had, e.g. after a failed check), so such a score stays uncalibrated
+    #: instead of inheriting the first block's probability. Absent in older files: no bound.
+    lower: dict[str, float] = field(default_factory=dict)
 
     @property
     def version(self) -> str:
@@ -80,6 +87,7 @@ class Calibration:
             if len(pts) < MIN_SUPPORT or sum(1 for _, y in pts if not y) < MIN_FAILURES:
                 continue
             cal.blocks[route] = pav(pts)
+            cal.lower[route] = min(s for s, _ in pts)
             cal.ece_by_route[route] = round(ece([(cal._lookup(route, s), y) for s, y in pts]), 4)
         return cal
 
@@ -94,15 +102,23 @@ class Calibration:
             if route in ("cache", "verified_query") and "semantic" in self.blocks
             else route
         )
-        if key not in self.blocks:
+        if key not in self.blocks or score < self.lower.get(key, float("-inf")):
             return None
         return self._lookup(key, score)
 
-    def to_json(self) -> str:
-        return json.dumps(
-            {"blocks": self.blocks, "support": self.support, "ece": self.ece_by_route},
-            sort_keys=True,
-        )
+    def to_json(self, **meta: object) -> str:
+        doc: dict[str, object] = {
+            "blocks": self.blocks,
+            "support": self.support,
+            "ece": self.ece_by_route,
+        }
+        if self.source:
+            doc["source"] = self.source
+        if self.lower:
+            doc["lower"] = self.lower
+        if meta:
+            doc["meta"] = meta
+        return json.dumps(doc, sort_keys=True, indent=1)
 
     @classmethod
     def from_json(cls, text: str) -> Calibration:
@@ -111,4 +127,20 @@ class Calibration:
             {k: [tuple(b) for b in v] for k, v in d["blocks"].items()},
             d["support"],
             d.get("ece", {}),
+            str(d.get("source", "")),
+            {k: float(v) for k, v in d.get("lower", {}).items()},
         )
+
+
+BUILTIN_PATH = Path(__file__).with_name("builtin_calibration.json")
+
+
+def builtin() -> Calibration | None:
+    """The calibration fitted on the golden corpus that ships with this release (ACC-M16),
+    or None when the file is absent. Used only when ``confidence.builtin_calibration`` is on
+    and no calibration was installed for the deployment."""
+    if not BUILTIN_PATH.is_file():
+        return None
+    cal = Calibration.from_json(BUILTIN_PATH.read_text(encoding="utf-8"))
+    cal.source = cal.source or "golden corpus (builtin)"
+    return cal

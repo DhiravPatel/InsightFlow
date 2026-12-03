@@ -48,6 +48,7 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M25 | complete; two items need sign-off (ADR-059) | Measured on the 12-pack corpus: citation precision 98.8% (was 82.0%), clarification precision 100% (was 85.3%), abstention recall 100% on 96 L0 cases (was 89.6% on 48), route accuracy 95.7% (was 95.1%), LLM-off accuracy 94.4% (was 93.4%); certified metrics never routed to table SQL (two vocabulary gaps fixed); every corpus case phrased in English and Hinglish, gap 0.2 pts; clarify-or-guess as an owner opt-in | ACC-T09 at 95.7% (fan-out corpus combinations, median metrics); ACC-T06 not measurable out of fold (17 wrong answers); IF-SYS-030 |
 | M26 | complete; two items need sign-off (ADR-060) | `median` / `percentile` metric types (continuous interpolation) on all 7 sources, 855/855 golden tests incl. SUP's two median cards checked against an independent reference; gateway admits only two ranking window shapes; TableQuery median/percentile where native; eval: LLM-off 95.5%, route accuracy 96.7%, hybrid L8 100%, no regressions | Driver split for 'why did the median rise' (no exact decomposition); ACC-T09 0.3 pts short |
 | M27 | complete; two items need sign-off (ADR-061) | Follow-ups: compare with another period, grain/trend, 'why?', pronoun and Hinglish markers on top of slot changes; 40/40 repo conversations (en + Hinglish) equal their standalone answers; conversation state in local SQLite (survives restarts, shared by workers), bound to tenant/user/policy/model version, TTL + caps, forget + purge; eval unchanged, no regressions | No follow-up from document/agentic answers; no HTTP forget route (contract); spec Hinglish follow-ups whose first turn names no metric |
+| M28 | complete; one item needs sign-off (ADR-062) | ACC-T06 measured out of fold again: 28/11,230 confident-wrong (0.25%, 95% CI 0.17–0.36%), 5 folds grouped by case, pooled over 4 fixture variants; high-band precision 99.7%; shipped golden-corpus calibration (opt-in); adopters fit their own from private cases; scores below the fit stay uncalibrated; cache keyed by calibration version | GA target (≤ 0.1%) not met; agentic fit is a single block; builtin calibration off by default |
 
 
 ---
@@ -198,6 +199,10 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 ### M27 — Conversation context *(follows M26; chosen by the user)*
 - **IDs:** IF-SYS-030, IF-SYS-031, Part XIX P34.
 - **Exit:** each follow-up form answers exactly as its standalone equivalent; state persists locally, survives a restart, is shared across workers and never crosses tenant, user, policy or model version; eval shows no regressions.
+
+### M28 — Calibration and confident-wrong *(follows M27; chosen by the user)*
+- **IDs:** ACC-T06, ACC-M16, IF-SYS-111-V02..V04, EV-06.
+- **Exit:** ACC-T06 measured out of fold with confidence intervals and within the release target; a calibration that ships with the release and one adopters fit from their own cases, both installed through the governed path; eval shows no regressions.
 
 ---
 

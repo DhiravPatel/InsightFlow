@@ -1,0 +1,49 @@
+{
+ "blocks": {
+  "agentic": [
+   [
+    0.8,
+    0.9926701570680628,
+    1910
+   ]
+  ],
+  "semantic": [
+   [
+    0.767,
+    0.9095238095238095,
+    420
+   ],
+   [
+    0.807,
+    0.9975331483194573,
+    3243
+   ],
+   [
+    0.85,
+    0.9978787343114726,
+    5657
+   ]
+  ]
+ },
+ "ece": {
+  "agentic": 0.0,
+  "semantic": 0.0
+ },
+ "lower": {
+  "agentic": 0.64,
+  "semantic": 0.396
+ },
+ "meta": {
+  "answers": 11230,
+  "command": "make eval-calibration",
+  "fitted_on": "golden corpus, 12 packs, 3170 phrasings x 4 fixture variants (42:tiny, 7:tiny, 1009:tiny, 42:small); synthetic pack data",
+  "generated": "2026-12-02",
+  "insightflow": "0.1.0",
+  "out_of_fold_confident_wrong": "28/11230 (0.25%, 95% CI 0.17-0.36%)"
+ },
+ "source": "golden corpus (builtin)",
+ "support": {
+  "agentic": 1910,
+  "semantic": 9320
+ }
+}

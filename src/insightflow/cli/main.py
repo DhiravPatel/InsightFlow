@@ -410,10 +410,21 @@ def _cmd_eval_private(args: argparse.Namespace) -> int:
                 out,
                 baseline=Path(args.baseline) if args.baseline else None,
                 now=now,
+                fit_calibration=Path(args.fit_calibration) if args.fit_calibration else None,
             )
         except InsightFlowError as exc:
             print(f"error: {exc.detail}", file=sys.stderr)
             return EXIT_FAIL
+    if "calibration" in rep:
+        c = rep["calibration"]
+        if c["written"]:
+            print(
+                f"calibration fitted for {', '.join(c['routes_fitted'])} "
+                f"(support {c['support']}, ECE {c['ece']}): {c['written']}; install it with "
+                "'insightflow calibration install'"
+            )
+        else:
+            print(f"calibration not fitted: needs {c['needs']} (support {c['support']})")
     acc = rep["accuracy"]
     print(
         f"{rep['passed']}/{rep['cases']} private cases passed"
@@ -450,12 +461,20 @@ def _cmd_eval_run(args: argparse.Namespace) -> int:
 
     packs = args.pack or available()
     prefixes = tuple(args.case or ())
+    variants: list[tuple[int, str]] = []
+    for v in args.variant or ():
+        seed_s, _, size_s = v.partition(":")
+        if not seed_s.isdigit() or size_s not in ("tiny", "small", "medium"):
+            print(f"error: --variant {v!r} must be SEED:tiny|small|medium", file=sys.stderr)
+            return EXIT_FAIL
+        variants.append((int(seed_s), size_s))
     runs, summary, calibration = run(
         packs,
         seed=args.seed,
         size=args.size,
         workdir=Path(args.workdir) if args.workdir else None,
         case_filter=(lambda c: c.id.startswith(prefixes)) if prefixes else None,
+        variants=variants,
     )
     meta = {
         "packs": packs,
@@ -1317,6 +1336,10 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     )
     p.add_argument("--baseline", help="a previous outcomes.json: exit 2 on regressions")
     p.add_argument("--now", help="ISO time for cases that do not pin their own")
+    p.add_argument(
+        "--fit-calibration",
+        help="also fit a confidence calibration on these cases and write it here (ACC-M16)",
+    )
     p.set_defaults(func=_cmd_eval_private)
 
     p = evs.add_parser("run", help="run the golden corpus offline against pack fixtures")
@@ -1328,6 +1351,11 @@ def _register_operator_commands(sub: argparse._SubParsersAction[argparse.Argumen
     p.add_argument("--baseline", help="outcomes.json of a previous run: block on regressions")
     p.add_argument("--waivers", help="file with one waived 'CASE|language' per line (EV-05)")
     p.add_argument("--case", action="append", help="only cases whose id starts with this")
+    p.add_argument(
+        "--variant",
+        action="append",
+        help="extra fixture SEED:SIZE pooled for calibration and ACC-T06 (repeatable)",
+    )
     p.set_defaults(func=_cmd_eval_run)
 
     pk = sub.add_parser("pack", help="domain packs (Part XVI)")

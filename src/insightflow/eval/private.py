@@ -154,15 +154,23 @@ def run(
     *,
     baseline: Path | None = None,
     now: datetime | date | None = None,
+    fit_calibration: Path | None = None,
 ) -> dict[str, Any]:
+    """``fit_calibration``: also fit a confidence calibration on these cases (ACC-M16) and
+    write it there for ``insightflow calibration install``. The cases then run with no
+    calibration, so their scores are the raw ones a calibration maps."""
     cases = load_cases(directory)
     prior = _read_baseline(baseline) if baseline is not None else None  # before any write
     outcomes = []
     with sandbox(client) as sb:
+        if fit_calibration is not None and sb._service is not None:
+            sb._service.calibration = None
         for c in cases:  # one at a time so each case can pin its own "now"
             when = c["now"] or _localize(now, c["principal"]["timezone"])
             outcomes += evaluate(sb, [c], now=when)
     report = summarize(outcomes)
+    if fit_calibration is not None:
+        report["calibration"] = _fit(outcomes, fit_calibration)
     regressions: list[str] = []
     if prior is not None:
         before, still = prior
@@ -187,6 +195,34 @@ def run(
         except OSError as exc:
             raise PrivateCaseError(f"cannot write {name}: {exc.strerror}") from None
     return report
+
+
+def _fit(outcomes: list[Any], path: Path) -> dict[str, Any]:
+    from insightflow.confidence.calibration import MIN_FAILURES, MIN_SUPPORT, Calibration
+
+    def family(route: str) -> str:
+        return "semantic" if route in ("semantic", "verified_query", "cache") else route
+
+    samples = [
+        (family(o.route), float(o.score), int(o.passed))
+        for o in outcomes
+        if o.status in ("answered", "partial") and o.score is not None
+    ]
+    cal = Calibration.fit(samples)
+    cal.source = f"private cases ({len(samples)} answers)"
+    fitted = sorted(cal.blocks)
+    if fitted:
+        try:
+            _write_private(path, cal.to_json(cases=len(outcomes)) + "\n")
+        except OSError as exc:
+            raise PrivateCaseError(f"cannot write {path.name}: {exc.strerror}") from None
+    return {
+        "routes_fitted": fitted,
+        "support": cal.support,
+        "ece": cal.ece_by_route,
+        "written": str(path) if fitted else None,
+        "needs": f">= {MIN_SUPPORT} answers and >= {MIN_FAILURES} wrong ones per route",
+    }
 
 
 def render(report: dict[str, Any], cases: list[dict[str, Any]]) -> str:

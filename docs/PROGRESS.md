@@ -1,6 +1,72 @@
 # Progress
 
-## Current state: Phase 17 (M27, conversation context) complete, awaiting review. The user commits.
+## Current state: Phase 18 (M28, calibration and confident-wrong) complete, awaiting review. The user commits.
+
+Date: 2026-12-02. Same host. M26 and M27 are committed (ce9e7e2).
+- **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`
+  OK). No new dependencies.
+- **New:**
+  - config `confidence.builtin_calibration` (default off);
+  - `eval run --variant SEED:SIZE`;
+  - `eval private --fit-calibration PATH`;
+  - `make eval-calibration`;
+  - the shipped `confidence/builtin_calibration.json` (included in the wheel).
+
+### What Phase 18 added
+
+| Area | Modules | What works |
+|---|---|---|
+| ACC-T06 protocol | `eval/runner.py`, `eval/report.py`, `cli/main.py` | 5 folds grouped by case id; 95% Wilson intervals for the rate and the high-band precision; fixture variants pooled for calibration and ACC-T06 only (EV-05 outcomes stay on the primary run). |
+| Support bound | `confidence/calibration.py` | `lower` per route: a raw score below anything the fit saw stays uncalibrated instead of inheriting the first block. Older files are unchanged. |
+| Shipped calibration (ACC-M16) | `confidence/builtin_calibration.json`, `config/schema.py`, `api/client.py`, `api/ask.py` | Opt-in. An installed calibration wins. Reasons name the source. |
+| Adopter fit (EV-06) | `eval/private.py`, `cli/main.py` | Private cases run with calibration off (raw scores), fitted under the same minimums, written 0600 only if a route was fitted, installed with `calibration install`. |
+| Cache fix | `api/ask.py` (`_cache_key`) | The calibration version is part of the answer-cache key. Before, a cached answer kept the band of the calibration that was active when it was cached. |
+
+### Measured results (this machine, 2026-12-02)
+
+| Check | Result |
+|---|---|
+| ACC-T06 out of fold, pooled (`make eval-calibration`) | **28/11,230 (0.25%, 95% CI 0.17–0.36%)**. Release target ≤ 0.5% met; GA ≤ 0.1% not met. 10,822 answers calibrated, 10,402 high-band. High-band precision **99.7% (CI 99.6–99.8%)**. ECE out of fold 0.0004. In sample (optimistic): 34/11,230. |
+| Per variant (correct, L1–L8) | 42:tiny 95.6%, 7:tiny 95.6%, 1009:tiny 95.7%, 42:small 95.4% (3,170 phrasings each). |
+| ACC-T06, primary run only (`make eval`) | 2/2,808 (0.07%, CI 0.02–0.26%), but only 1,888 answers calibrated: one run has too few wrong answers per fold. That is why the pooled figure is the one reported. |
+| Eval `make eval` | EV-05 **no regressions**. LLM-off 95.5%, route 96.7%, L6 93.0%, L7 100%, L8 100%, clarification 100%, abstention 100% (unchanged from M27). |
+| Tests | `tests/unit/eval/test_calibration_study.py` (6), `tests/integration/eval/test_builtin_calibration.py` (3), adopter fit in `tests/integration/test_eval_private.py`. |
+| Python suite `make test-offline` | **1447 passed**, 0 failed, 3 errors (the pnpm store), 7 min 24 s. |
+| Gates | ruff, format and `mypy --strict` (177 files) clean; contract OK; licences 92 allowed; `make doctor` PASS. TypeScript gates not run (pnpm store). |
+
+### Honesty notes
+
+- **Not independent data:** the variants come from the same pack generators and the same
+  3,170 phrasings, so they add fixtures, not new questions. Grouping the folds by case keeps
+  any one question out of its own fit.
+- **Development set:** the corpus was used while fixing defects in earlier phases.
+- **The agentic fit is a single block:** every agentic answer with a raw score of 0.64 or
+  more maps to 0.993 ("high"). It cannot separate good agentic answers from bad ones.
+- **The shipped fit is off by default:** it was fitted on synthetic pack data, so it says
+  little about an adopter's data. Turning it on by default needs sign-off (ADR-062 item 3).
+- **GA target not met:** confident-wrong ≤ 0.1% is not reached.
+
+### Known failures
+
+- **3 release-dry-run tests error:** `pnpm licenses list` fails on the damaged global pnpm
+  store. Run `pnpm install --force`, then `make ts-licences`, `make ts-test-offline` and
+  `tests/integration/test_release_dry_run.py`. The wheel was built by hand to check that
+  `builtin_calibration.json` is included.
+
+### Decisions awaiting sign-off
+
+- **ADR-062 item 3:** whether the shipped calibration should be on by default.
+- **Earlier:** ADR-061 items 1 and 4; ADR-060 items 2 and 4; ADR-059 items 4 and 5;
+  ADR-058 items 2, 4 and 6; ADR-057 items 3, 5 and 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 19:
+- separate agentic confidence features (more than one calibration block);
+- the NL dashboard / peer contract additions (ADR-056);
+- follow-ups after document and agentic answers.
+
+## Phase 17 (complete): M27, conversation context
 
 Date: 2026-12-02. Same host. M26 (Phase 16, below) is also still uncommitted.
 - **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`

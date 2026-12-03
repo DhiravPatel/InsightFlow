@@ -411,16 +411,33 @@ def _family(route: str) -> str:
     return "semantic" if route in ("semantic", "verified_query", "cache") else route
 
 
-def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
-    """Two folds by a hash of the case id: fit on one fold, apply to the other (ACC-T06)."""
-    folds: dict[int, list[Score]] = defaultdict(list)
+#: ACC-T06 protocol: folds grouped by case id, so a case (in any language, seed or fixture
+#: size) is never in the fit and the evaluation at once.
+FOLDS = 5
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval for k successes in n trials."""
+    if n == 0:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return round(max(0.0, centre - half), 5), round(min(1.0, centre + half), 5)
+
+
+def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
+    """Grouped k-fold: fit on the other folds, apply to this one (ACC-T06)."""
+    by_fold: dict[int, list[Score]] = defaultdict(list)
     for s in scores:
-        folds[zlib.crc32(s.case_id.encode()) % 2].append(s)  # stable, not id-pattern-based
+        by_fold[zlib.crc32(s.case_id.encode()) % folds].append(s)  # stable, by case id
     probs: list[tuple[float, int]] = []
-    confident_wrong = answered = calibrated_n = 0
-    for k in (0, 1):
-        cal = Calibration.fit(calibration_samples(folds[1 - k]))
-        for s in folds[k]:
+    confident_wrong = answered = calibrated_n = high = high_ok = 0
+    for k in range(folds):
+        train = [s for j in range(folds) if j != k for s in by_fold[j]]
+        cal = Calibration.fit(calibration_samples(train))
+        for s in by_fold[k]:
             if s.status not in ("answered", "partial") or s.confidence is None:
                 continue
             answered += 1
@@ -429,8 +446,11 @@ def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
                 continue
             calibrated_n += 1
             probs.append((p, int(s.correct)))
-            if _band(p) == "high" and not s.correct:
-                confident_wrong += 1
+            if _band(p) == "high":
+                high += 1
+                high_ok += int(s.correct)
+                if not s.correct:
+                    confident_wrong += 1
     # In-sample (fit and applied on the same answers): optimistic, reported only beside the
     # out-of-fold figure, e.g. when too few answers are wrong to fit each fold.
     full = Calibration.fit(calibration_samples(scores))
@@ -445,6 +465,7 @@ def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
         if _band(p_in) == "high" and not s.correct:
             in_wrong += 1
     return {
+        "folds": folds,
         "in_sample_calibrated": in_n,
         "in_sample_confident_wrong": in_wrong,
         "wrong_answers": sum(
@@ -454,8 +475,11 @@ def out_of_fold(scores: Sequence[Score]) -> dict[str, Any]:
         "calibrated_answers": calibrated_n,
         "confident_wrong": confident_wrong,
         "confident_wrong_rate": round(confident_wrong / answered, 4) if answered else None,
+        "confident_wrong_ci95": wilson(confident_wrong, answered),
         "ece_out_of_fold": round(ece(probs), 4) if probs else None,
-        "high_band_answers": sum(1 for p, _ in probs if _band(p) == "high"),
+        "high_band_answers": high,
+        "high_band_precision": round(high_ok / high, 4) if high else None,
+        "high_band_precision_ci95": wilson(high_ok, high),
     }
 
 
@@ -590,12 +614,36 @@ def run(
     size: str = "tiny",
     workdir: Path | None = None,
     case_filter: Callable[[Case], bool] | None = None,
+    variants: Sequence[tuple[int, str]] = (),
 ) -> tuple[list[PackRun], dict[str, Any], Calibration]:
+    """The primary run (``seed``, ``size``) gives every measure and the EV-05 outcomes.
+    ``variants`` (more seeds and fixture sizes) only add answers for calibration and the
+    confident-wrong measure (ACC-T06), pooled and evaluated out of fold by case id."""
     base = workdir or Path(tempfile.mkdtemp(prefix="insightflow-eval-"))
     runs = [run_pack(p, base, seed=seed, size=size, case_filter=case_filter) for p in packs]
     summary = summarize(runs)
+    pooled = [s for r in runs for s in r.scores]
+    first = {"seed": seed, "size": size, "answered": _answered(pooled)}
+    study: list[dict[str, Any]] = [first | {"correct": _rate([s.correct for s in pooled])}]
+    for v_seed, v_size in variants:
+        vbase = base / f"v{v_seed}-{v_size}"
+        extra = [
+            s
+            for p in packs
+            for s in run_pack(p, vbase, seed=v_seed, size=v_size, case_filter=case_filter).scores
+        ]
+        study.append({"seed": v_seed, "size": v_size, "answered": _answered(extra),
+                      "correct": _rate([s.correct for s in extra])})  # fmt: skip
+        pooled += extra
     paid = summary["cost"]["paid_calls"]
     if paid != 0:  # EV-07: zero-cost profile asserts no paid call ever happened
         raise AssertionError(f"paid_calls == {paid} under profile zero_cost")
-    calibration = Calibration.fit(calibration_samples([s for r in runs for s in r.scores]))
+    if variants:
+        summary["ACC-T06_confident_wrong"] = out_of_fold(pooled)
+        summary["calibration_study"] = {"variants": study, "pooled_answers": _answered(pooled)}
+    calibration = Calibration.fit(calibration_samples(pooled))
     return runs, summary, calibration
+
+
+def _answered(scores: Sequence[Score]) -> int:
+    return sum(1 for s in scores if s.status in ("answered", "partial"))

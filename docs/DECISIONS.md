@@ -2326,3 +2326,50 @@ was changed. Measured results are in `docs/PROGRESS.md`.
    - **No state after other answers:** follow-ups after a document or agentic answer do not
      start from that answer. Conversation state is written only for semantic answers, as
      before.
+
+## ADR-062 — Calibration and confident-wrong measurement (M28)
+
+**Status:** accepted. Item 3 needs sign-off.
+
+1. **ACC-T06 protocol (supersedes the 2-fold protocol of ADR-043 for the measured figure).**
+   - **Why:** in M25 the figure became unmeasurable out of fold. Only 17 of 2,780 answers
+     were wrong, too few to fit a calibration per fold (ADR-043 requires 10 wrong answers
+     per route). Lowering that minimum would have made the fit meaningless, so it stays.
+   - **More answers:** `insightflow eval run --variant SEED:SIZE` re-runs every pack on
+     more fixture databases. The defaults are 7:tiny, 1009:tiny and 42:small, plus the
+     primary 42:tiny (`make eval-calibration`). The scores are pooled for calibration and for
+     ACC-T06 only. Every other measure, and the EV-05 outcomes, still come from the primary
+     run alone.
+   - **Folds:** 5 folds, grouped by case id (crc32). A case, in any language, seed or fixture
+     size, is never in the fit and the evaluation at once, so the same question on another
+     fixture cannot leak.
+   - **Intervals:** the rate and the high-band precision are reported with 95% Wilson
+     intervals. The in-sample figure is still printed, and labelled optimistic.
+2. **A score below the fit's support stays uncalibrated.** `Calibration.lower` records the
+   lowest raw score seen per route. Before this, isotonic `apply` gave a lower, unseen score
+   (for example after a failed check) the first block's probability. Older files without
+   `lower` behave as before.
+3. **The shipped calibration is opt-in (needs sign-off).**
+   - **What ships:** `src/insightflow/confidence/builtin_calibration.json`, fitted on the
+     pooled study (11,230 answers).
+   - **How it is turned on:** only with `confidence.builtin_calibration: true`. The default
+     stays off, so answers stay uncalibrated and capped at medium (ADR-019/028), because the
+     fit comes from synthetic pack data, not the adopter's data.
+   - **What wins:** an installed calibration always wins over the shipped one. Reasons name
+     the source ("golden corpus (builtin)").
+   - **Sign-off asked:** whether the default should become `true`.
+4. **Adopters fit their own.** `eval private --fit-calibration PATH` runs the private cases
+   with calibration off, so the scores are raw. It fits per route family under the same
+   minimums and writes the file with mode 0600, only if a route was fitted. It is then
+   installed with `calibration install` (governance, audited).
+5. **Cache key includes the calibration version.** This fixes an existing bug: after a
+   calibration was installed, a cached answer was served with the band of the old one.
+6. **Measured (`make eval-calibration`, 2026-12-02):**
+   - **ACC-T06 out of fold:** 28/11,230 (0.25%, 95% CI 0.17–0.36%). This meets the release
+     target (≤ 0.5%) but not GA (≤ 0.1%).
+   - **High-band precision:** 99.7% (95% CI 99.6–99.8%).
+   - **ECE out of fold:** 0.0004.
+   - **Coverage:** 10,822 of 11,230 answers calibrated.
+   - **Limits:** the agentic fit is a single block (every agentic answer at raw ≥ 0.64 maps
+     to 0.993), so it cannot separate good agentic answers from bad. The variants share
+     the pack generators, so they are not independent data.

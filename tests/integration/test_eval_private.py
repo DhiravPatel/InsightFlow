@@ -215,3 +215,41 @@ def test_eval_private_never_opens_the_live_answer_cache(
                        "principal": principal(env, "vp"), "now": env.now.isoformat()}])  # fmt: skip
     assert run_cli(env) == 0
     assert not list((env.workdir / ".insightflow").glob("cache.duckdb.corrupt-*"))
+
+
+def test_adopters_fit_a_calibration_from_their_own_cases(
+    env: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ACC-M16: a deployment calibrates on its own approved cases. Too few cases: no file."""
+    vp = principal(env, "vp")
+    now = env.now.isoformat()
+    write_cases(
+        env, [{"id": "few", "question": "net sales last month", "principal": vp, "now": now}]
+    )
+    out = tmp_path / "cal.json"
+    assert run_cli(env, "--fit-calibration", str(out)) == 0
+    assert "calibration not fitted" in capsys.readouterr().out and not out.exists()
+    good = [
+        "net sales last month",
+        "orders last month",
+        "net sales by outlet last month",
+        "orders by channel last month",
+        "aov last month",
+        "covers last month",
+    ]
+    cases = []
+    for i in range(30):  # 30 that hold and 12 whose expectation is wrong on purpose
+        q = good[i % len(good)]
+        cases.append({"id": f"ok{i}", "question": q, "principal": vp, "now": now})
+    for i in range(12):
+        cases.append({"id": f"bad{i}", "question": "net sales last month", "principal": vp,
+                      "now": now, "expect": {"metric_ids": ["orders"]}})  # fmt: skip
+    write_cases(env, cases)
+    assert run_cli(env, "--fit-calibration", str(out)) == 0
+    text = capsys.readouterr().out
+    assert "calibration fitted for semantic" in text and out.exists()
+    assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
+    doc = json.loads(out.read_text())
+    assert doc["source"].startswith("private cases") and doc["support"]["semantic"] == 42
+    assert main(["calibration", "install", str(out), "--config", str(env.workdir / "insightflow.yaml"),
+                 "--tenant", env.certifier().tenant_id, "--user", "governance", "--role", "governance"]) == 0  # fmt: skip

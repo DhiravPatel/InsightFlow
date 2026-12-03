@@ -131,6 +131,28 @@ file. A pinned `now` without an offset (`--now 2026-11-01`) is read in each case
 principal's timezone. The run never opens the live answer cache, so it is safe next to a
 running app. Run it after model or policy changes.
 
+## Confidence calibration (IF-SYS-111, ACC-M16)
+
+Until a calibration is active, every answer's confidence is "uncalibrated" and capped at
+`medium`. There are three ways to get a calibrated band (high / medium / low):
+
+1. **Fit your own (recommended).** Add at least 30 private cases with at least 10 wrong
+   answers per route, then:
+   `insightflow eval private --config insightflow.yaml --fit-calibration cal.json`.
+   The cases run with calibration off, so the scores are raw. The file is written with mode
+   0600 only if a route had enough support. Install it with
+   `insightflow calibration install cal.json --config insightflow.yaml --tenant T --user U
+   --role governance`. The install is audited.
+2. **Use the shipped fit.** Set `confidence: {builtin_calibration: true}`. It was fitted on
+   the golden corpus (synthetic pack data), not on your data. Reasons say
+   "golden corpus (builtin)".
+3. **Corpus replay.** `insightflow corpus replay --refit` (see Alerts) fits and installs a
+   new calibration when ECE drifts.
+
+An installed calibration always wins over the shipped one. A raw score lower than any score
+the fit saw stays uncalibrated. Cached answers are keyed by the calibration version, so
+installing one never serves an old band.
+
 ## Conversation state (IF-SYS-031)
 
 Follow-ups ("and last month?", "compare it with last year", "why?") use the last answered plan

@@ -45,6 +45,15 @@ class PrivacyConfig(_Strict):
     min_group_size: int = Field(default=5, ge=1)  # OH-07 small-cell suppression
 
 
+class ConfidenceConfig(_Strict):
+    """ACC-M16 / XI.3. Without a calibration, bands are capped at medium (ADR-019/028)."""
+
+    #: Use the calibration fitted on the golden corpus that ships with InsightFlow when no
+    #: calibration has been installed for this deployment (`insightflow calibration install`).
+    #: Off by default: the corpus is not your data (ADR-062).
+    builtin_calibration: bool = False
+
+
 class ConversationsConfig(_Strict):
     """Follow-up state (IF-SYS-031). Persisted in the local metadata store when
     ``privacy.persist_conversations`` is true, otherwise kept in memory."""
@@ -348,6 +357,7 @@ class InsightFlowConfig(_Strict):
     mode: Mode = "embedded"
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     conversations: ConversationsConfig = Field(default_factory=ConversationsConfig)
+    confidence: ConfidenceConfig = Field(default_factory=ConfidenceConfig)
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)

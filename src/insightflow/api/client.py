@@ -47,6 +47,7 @@ from insightflow.catalog.discovery import discover
 from insightflow.catalog.store import ApprovalRecord, MetadataStore
 from insightflow.compile.compiler import CompileOptions, compile_dimension_values, compile_document
 from insightflow.confidence.calibration import Calibration
+from insightflow.confidence.calibration import builtin as builtin_calibration
 from insightflow.config.loader import LoadedConfig, load_config, load_mapping
 from insightflow.config.schema import ConnectorConfig
 from insightflow.context.personas import PersonaResolution, resolve_persona
@@ -294,6 +295,8 @@ class InsightFlow:
         latest = store.latest_calibration("*")
         if latest is not None:  # IF-SYS-111-V02: the newest installed calibration is active
             self._service.calibration = Calibration.from_json(latest[1])
+        elif cfg.confidence.builtin_calibration:  # ACC-M16: the shipped golden-corpus fit
+            self._service.calibration = builtin_calibration()
 
     def _conversation_store(self, store: MetadataStore) -> Conversations | None:
         """IF-SYS-031: local SQLite when ``privacy.persist_conversations`` (the default), so

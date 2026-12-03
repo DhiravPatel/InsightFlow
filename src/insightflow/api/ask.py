@@ -932,6 +932,9 @@ class AskService:
                 "persona": p.persona,
                 "source": source_id,
                 "sql_visible": self._sql_visible(p),
+                # a cached answer carries its confidence band: a newly installed (or opted-in
+                # builtin) calibration must not be answered with the band of the old one
+                "calibration": self.calibration.version if self.calibration else None,
             }
         )
 
@@ -1698,7 +1701,10 @@ class AskService:
             return Confidence(score=score, band=band, reasons=tuple(reasons), calibrated=False)
         prob = round(calibrated, 3)
         band = "high" if prob >= 0.97 else "medium" if prob >= 0.85 else "low"
-        reasons.insert(0, f"calibrated ({self.calibration.version}) from raw score {score}")  # type: ignore[union-attr]
+        cal = self.calibration
+        assert cal is not None
+        src = f", {cal.source}" if cal.source else ""
+        reasons.insert(0, f"calibrated ({cal.version}{src}) from raw score {score}")
         return Confidence(score=prob, band=band, reasons=tuple(reasons), calibrated=True)
 
     def _definition(self, p: Plan, metric_id: str) -> AskResponse:
