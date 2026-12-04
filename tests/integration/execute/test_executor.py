@@ -127,6 +127,12 @@ def test_small_cell_suppression(conn: Any, rst: Any, rst_yaml: str) -> None:
         expected = counts[r["outlet"]] if len(people[r["outlet"]]) >= 5 else None
         assert r["guest_orders"] == expected, r["outlet"]
     assert node.suppressed_cells == sum(1 for o in counts if len(people[o]) < 5) > 0
+    # M29: the withheld cells are named, so a hidden value is never read as a real NULL / zero
+    recs = node.records()
+    assert {recs[i]["outlet"] for i, m in node.hidden if m == "guest_orders"} == {
+        o for o in counts if len(people[o]) < 5
+    }
+    assert len(node.hidden) == node.suppressed_cells
 
 
 def test_compare_modes_and_alignment(conn: Any, rst_resolved: Any) -> None:

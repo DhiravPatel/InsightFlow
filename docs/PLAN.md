@@ -49,6 +49,7 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 | M26 | complete; two items need sign-off (ADR-060) | `median` / `percentile` metric types (continuous interpolation) on all 7 sources, 855/855 golden tests incl. SUP's two median cards checked against an independent reference; gateway admits only two ranking window shapes; TableQuery median/percentile where native; eval: LLM-off 95.5%, route accuracy 96.7%, hybrid L8 100%, no regressions | Driver split for 'why did the median rise' (no exact decomposition); ACC-T09 0.3 pts short |
 | M27 | complete; two items need sign-off (ADR-061) | Follow-ups: compare with another period, grain/trend, 'why?', pronoun and Hinglish markers on top of slot changes; 40/40 repo conversations (en + Hinglish) equal their standalone answers; conversation state in local SQLite (survives restarts, shared by workers), bound to tenant/user/policy/model version, TTL + caps, forget + purge; eval unchanged, no regressions | No follow-up from document/agentic answers; no HTTP forget route (contract); spec Hinglish follow-ups whose first turn names no metric |
 | M28 | complete; one item needs sign-off (ADR-062) | ACC-T06 measured out of fold again: 28/11,230 confident-wrong (0.25%, 95% CI 0.17–0.36%), 5 folds grouped by case, pooled over 4 fixture variants; high-band precision 99.7%; shipped golden-corpus calibration (opt-in); adopters fit their own from private cases; scores below the fit stay uncalibrated; cache keyed by calibration version | GA target (≤ 0.1%) not met; agentic fit is a single block; builtin calibration off by default |
+| M29 | complete; one item needs sign-off (ADR-063) | Agentic raw score from the plan's own checks (reconciliation, hidden values, forecast error, match quality, certification, truncation); hidden small cells no longer read as zeros; breakdowns that add up ranked first and a gap stated in the answer; calibrated scores never rounded up across a gap; unattributed rows no longer named as a breaching entity; ACC-T06 measured again (__T06__) | Agentic factors are heuristic; GA target (<= 0.1%) not met; GC-HRP-0038 waived (passed before on hidden values) |
 
 
 ---
@@ -203,6 +204,10 @@ Legend: *Part V phase / Part XXI phase* in brackets.
 ### M28 — Calibration and confident-wrong *(follows M27; chosen by the user)*
 - **IDs:** ACC-T06, ACC-M16, IF-SYS-111-V02..V04, EV-06.
 - **Exit:** ACC-T06 measured out of fold with confidence intervals and within the release target; a calibration that ships with the release and one adopters fit from their own cases, both installed through the governed path; eval shows no regressions.
+
+### M29 — Agentic confidence *(follows M28; chosen by the user)*
+- **IDs:** ACC-M16, ACC-M09, IF-SYS-104-V04, IF-SYS-105-V01/V02, IF-SYS-107-V04, OH-07, IF-SYS-111-V02, ACC-T06.
+- **Exit:** the agentic score reflects the plan's own checks and every factor is a stated reason; decompositions never treat a hidden value as zero and say when the parts do not add up; calibration does not erase a lower score; ACC-T06 re-measured with the agentic route reported separately; eval shows no unexplained regressions.
 
 ---
 

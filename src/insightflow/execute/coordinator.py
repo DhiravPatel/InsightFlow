@@ -108,6 +108,9 @@ class TabularResult:
     compiled: CompiledQuery
     suppressed_cells: int
     elapsed_ms: float
+    #: (row index, metric column) of every value small-cell suppression withheld (OH-07),
+    #: so consumers can tell a hidden value from a real NULL
+    hidden: tuple[tuple[int, str], ...] = ()
 
     @property
     def names(self) -> list[str]:
@@ -353,7 +356,8 @@ class Executor:
             )
         with self.admission.slot(f"{decision.tenant_id}/{decision.user_id}"):
             res = self.connector.execute(compiled, OperationScope(self.limits, cancel))
-        rows, output, suppressed = self._suppress(res.rows, compiled.output)
+        rows, output, hidden = self._suppress(res.rows, compiled.output)
+        suppressed = len(hidden)
         for w in compiled.warnings:
             if w not in result.warnings:
                 result.warnings.append(w)
@@ -391,6 +395,7 @@ class Executor:
             compiled,
             suppressed,
             res.elapsed_ms,
+            hidden,
         )
 
     # -- verification queries (M10) -------------------------------------------------------
@@ -418,7 +423,8 @@ class Executor:
         )
         with self.admission.slot(f"{decision.tenant_id}/{decision.user_id}"):
             res = self.connector.execute(compiled, OperationScope(self.limits, CancelToken()))
-        rows, output, suppressed = self._suppress(res.rows, compiled.output)
+        rows, output, hidden = self._suppress(res.rows, compiled.output)
+        suppressed = len(hidden)
         return TabularResult(
             "verify",
             output,
@@ -428,6 +434,7 @@ class Executor:
             compiled,
             suppressed,
             res.elapsed_ms,
+            hidden,
         )
 
     def coverage_count(
@@ -453,27 +460,27 @@ class Executor:
 
     def _suppress(
         self, rows: tuple[tuple[Any, ...], ...], output: tuple[OutputColumn, ...]
-    ) -> tuple[tuple[tuple[Any, ...], ...], tuple[OutputColumn, ...], int]:
+    ) -> tuple[tuple[tuple[Any, ...], ...], tuple[OutputColumn, ...], tuple[tuple[int, str], ...]]:
         idx = {c.name: i for i, c in enumerate(output)}
         counts: dict[str, list[int]] = {}
         for c in output:
             if c.role == "cell_count" and c.ref:
                 counts.setdefault(c.ref, []).append(idx[c.name])
         if not counts:
-            return rows, output, 0
+            return rows, output, ()
         keep = [i for i, c in enumerate(output) if c.role != "cell_count"]
-        suppressed = 0
+        hidden: list[tuple[int, str]] = []
         out_rows = []
-        for r in rows:
+        for n_row, r in enumerate(rows):
             row = list(r)
             for metric, cols in counts.items():
                 ns = [row[i] for i in cols if row[i] is not None]
                 n = min(ns) if ns else 0
                 if n < self.min_group and row[idx[metric]] is not None:
                     row[idx[metric]] = None
-                    suppressed += 1
+                    hidden.append((n_row, metric))
             out_rows.append(tuple(row[i] for i in keep))
-        return tuple(out_rows), tuple(output[i] for i in keep), suppressed
+        return tuple(out_rows), tuple(output[i] for i in keep), tuple(hidden)
 
 
 def compare(nid: str, node: Compare, base: TabularResult, other: TabularResult) -> CompareResult:

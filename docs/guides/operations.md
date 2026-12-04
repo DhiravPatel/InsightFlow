@@ -150,8 +150,18 @@ Until a calibration is active, every answer's confidence is "uncalibrated" and c
    new calibration when ECE drifts.
 
 An installed calibration always wins over the shipped one. A raw score lower than any score
-the fit saw stays uncalibrated. Cached answers are keyed by the calibration version, so
-installing one never serves an old band.
+the fit saw stays uncalibrated. A raw score between two scores the fit saw takes the lower
+one's probability, so a penalty the fit never saw (for example an agentic plan on an
+uncertified metric) is not rounded up to the clean answers' band. Files fitted before M29
+lack the per-block `starts` and keep rounding up; refit to get the conservative behaviour.
+Cached answers are keyed by the calibration version, so installing one never serves an old
+band.
+
+Agentic answers start from a raw score of 0.8 and are lowered when a check finds a problem:
+a breakdown whose parts do not add up to the measured change (×0.6), members hidden by
+small-cell suppression (×0.8), a forecast whose backtest error is above 50% MAPE (×0.85),
+truncated results, removed sentences, assumptions, an uncertified or partial plan. The
+reasons list every factor that applied.
 
 ## Conversation state (IF-SYS-031)
 

@@ -434,6 +434,9 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
         by_fold[zlib.crc32(s.case_id.encode()) % folds].append(s)  # stable, by case id
     probs: list[tuple[float, int]] = []
     confident_wrong = answered = calibrated_n = high = high_ok = 0
+    by_route: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"answered": 0, "wrong": 0, "calibrated": 0, "high": 0, "confident_wrong": 0}
+    )
     for k in range(folds):
         train = [s for j in range(folds) if j != k for s in by_fold[j]]
         cal = Calibration.fit(calibration_samples(train))
@@ -441,16 +444,22 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
             if s.status not in ("answered", "partial") or s.confidence is None:
                 continue
             answered += 1
+            fam = by_route[_family(s.route)]
+            fam["answered"] += 1
+            fam["wrong"] += int(not s.correct)
             p = cal.apply(_family(s.route), s.confidence)
             if p is None:
                 continue
             calibrated_n += 1
+            fam["calibrated"] += 1
             probs.append((p, int(s.correct)))
             if _band(p) == "high":
                 high += 1
+                fam["high"] += 1
                 high_ok += int(s.correct)
                 if not s.correct:
                     confident_wrong += 1
+                    fam["confident_wrong"] += 1
     # In-sample (fit and applied on the same answers): optimistic, reported only beside the
     # out-of-fold figure, e.g. when too few answers are wrong to fit each fold.
     full = Calibration.fit(calibration_samples(scores))
@@ -480,6 +489,10 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
         "high_band_answers": high,
         "high_band_precision": round(high_ok / high, 4) if high else None,
         "high_band_precision_ci95": wilson(high_ok, high),
+        "by_route": {
+            r: {**c, "confident_wrong_ci95": wilson(c["confident_wrong"], c["answered"])}
+            for r, c in sorted(by_route.items())
+        },
     }
 
 

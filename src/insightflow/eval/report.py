@@ -246,6 +246,21 @@ def to_markdown(doc: dict[str, Any]) -> str:
         f"{s['ACC-T06_confident_wrong']['high_band_answers']}.",
         "",
     ]
+    routes = s["ACC-T06_confident_wrong"].get("by_route") or {}
+    if routes:
+        lines += [
+            "| Route (out of fold) | Answered | Wrong | Calibrated | High band | Confident-wrong |",
+            "|---|---|---|---|---|---|",
+        ]
+        for r, c in routes.items():
+            ci = c.get("confident_wrong_ci95")
+            cw = f"{c['confident_wrong']}" + (
+                f" (95% CI {100 * ci[0]:.2f}-{100 * ci[1]:.2f}%)" if ci else ""
+            )
+            lines.append(
+                f"| {r} | {c['answered']} | {c['wrong']} | {c['calibrated']} | {c['high']} | {cw} |"
+            )
+        lines.append("")
     for title, key in (
         ("Level", "by_level"),
         ("Domain", "by_domain"),

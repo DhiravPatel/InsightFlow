@@ -249,6 +249,46 @@ def answer_agentic(svc: AskService, p: Plan, source_id: str, now: datetime) -> A
     return _agent_response(svc, p, out, tools)
 
 
+#: Raw score of a complete, certified agentic answer before any feature lowers it.
+AGENT_BASE = 0.8
+
+
+def agent_score(
+    p: Plan, out: Outcome, tools: Tools, certified: bool, removed: int
+) -> tuple[float, list[str]]:
+    """Raw agentic score (ACC-M16): the template's own quality signals (reconciliation,
+    hidden values, forecast error, ...) and the request's (value-match quality, defaults,
+    certification, truncation, small cells, untraceable sentences). Calibration maps it to
+    a probability; each factor that applied is stated as a reason."""
+    reasons = [f"template {out.template}"]
+    score = AGENT_BASE
+    factors: list[tuple[str, float]] = []
+    u = p.understanding
+    if u is not None:
+        if u.value_quality < 1:
+            factors.append(("a filter value was matched approximately", u.value_quality))
+        if u.metric_confidence < 1:
+            factors.append(("the metric was matched approximately", max(u.metric_confidence, 0.5)))
+        if u.assumptions:
+            factors.append(("defaults or interpretations were applied (see assumptions)", 0.95))
+    if not certified:
+        factors.append(("uses uncertified metric definitions", 0.9))
+    if out.status == "partial":
+        factors.append(("partial answer (see limitations)", 0.8))
+    factors += out.quality
+    warned = " ".join(tools.warnings)
+    if "truncated" in warned:
+        factors.append(("results were truncated", 0.8))
+    if "hidden because" in warned and not out.checked_hidden:
+        factors.append(("some values are hidden for privacy (small cells)", 0.9))
+    if removed:
+        factors.append(("sentences with untraceable numbers were removed", 0.8))
+    for why, f in factors:
+        score *= f
+        reasons.append(why)
+    return score, reasons
+
+
 def _agent_response(svc: AskService, p: Plan, out: Outcome, tools: Tools) -> AskResponse:
     ev = out.evidence
     used = {d.get("dimension") for d in out.drivers} | set(out.columns[:1])
@@ -282,10 +322,7 @@ def _agent_response(svc: AskService, p: Plan, out: Outcome, tools: Tools) -> Ask
     for s in split_sentences(short):
         p.emit("narrative_delta", {"text": s})
     p.emit("claims_verified", {"claims": len(short_check.claims), "removed": removed})
-    score = 0.8 * (0.9 if not certified else 1.0) * (0.8 if out.status == "partial" else 1.0)
-    reasons = [f"template {out.template}"] + (
-        [] if certified else ["uses uncertified metric definitions"]
-    )
+    score, reasons = agent_score(p, out, tools, certified, removed)
     conf = _confidence(svc, "agentic", score, reasons)
     status = out.status if out.status in ("answered", "partial") else "partial"
     if status == "answered" and not certified and not any("uncertified" in x for x in limitations):

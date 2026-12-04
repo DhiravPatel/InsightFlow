@@ -56,6 +56,10 @@ from insightflow.semantic.model import Calendar
 
 GRAINS = {"day", "week", "month", "quarter", "year", "fiscal_quarter", "fiscal_year"}
 DOC_CONTEXT = ["sop", "meeting_notes", "board_pack", "policy"]
+#: record key set by `measure` for metric values small-cell suppression withheld (OH-07)
+HIDDEN = "__hidden__"
+#: Backtest MAPE (%) above which an on-track answer is marked less certain.
+MAPE_HIGH = 50.0
 GENERIC_TERMS = frozenset(
     {
         "rate",
@@ -371,7 +375,10 @@ def measure(
     windows are consecutive full periods, otherwise one query per period."""
 
     def rows(res: TabularResult) -> list[dict[str, Any]]:
-        return res.records()
+        recs = res.records()
+        for i, metric in res.hidden:  # OH-07: withheld, not NULL
+            recs[i].setdefault(HIDDEN, set()).add(metric)
+        return recs
 
     out_a: dict[tuple[Any, ...], dict[str, Any]] = {}
     out_b: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -408,27 +415,48 @@ def _metric_set(req: Request, mid: str) -> tuple[str, ...]:
     return (mid, parts[0], parts[1]) if parts else (mid,)
 
 
+def _hidden(rows: list[dict[Any, Any]], metrics: tuple[str, ...]) -> set[Any]:
+    """Members with a value withheld by small-cell suppression in any of ``metrics``."""
+    return {m[0] for side in rows for m, r in side.items() if set(metrics) & r.get(HIDDEN, set())}
+
+
 def _decompose(
-    req: Request, mid: str, dim: str, ra: dict[Any, Any], rb: dict[Any, Any], ta: Any, tb: Any
+    req: Request,
+    mid: str,
+    dim: str,
+    ra: dict[Any, Any],
+    rb: dict[Any, Any],
+    ta: Any,
+    tb: Any,
 ) -> dec.Decomposition:
     method = decomposition_method(req, mid)
     if method == "mix_rate":
         parts = ratio_parts(req, mid, offset_ok=True)
         assert parts is not None
         n, d, k = parts
-        return dec.mix_rate(
+        out = dec.mix_rate(
             dim,
             {m[0]: (r.get(n), r.get(d)) for m, r in ra.items()},
             {m[0]: (r.get(n), r.get(d)) for m, r in rb.items()},
             scale=k,
+            hidden=_hidden([ra, rb], (n, d, mid)),
         )
-    return dec.additive(
-        dim,
-        {m[0]: r.get(mid) for m, r in ra.items()},
-        {m[0]: r.get(mid) for m, r in rb.items()},
-        ta,
-        tb,
-    )
+    else:
+        out = dec.additive(
+            dim,
+            {m[0]: r.get(mid) for m, r in ra.items()},
+            {m[0]: r.get(mid) for m, r in rb.items()},
+            ta,
+            tb,
+            hidden=_hidden([ra, rb], (mid,)),
+        )
+    # ACC-M09: members must add up to the independently measured change. For mix-rate the
+    # members define their own totals, so the measured change is the reference here too.
+    ta_f, tb_f = float(ta or 0), float(tb or 0)
+    total = sum(c.contribution for c in out.contributions)
+    out.remainder = (tb_f - ta_f) - total
+    out.unreconciled = dec.unreconciled(total, tb_f - ta_f, ta_f, tb_f)
+    return out
 
 
 # --- why_change (L6) ---------------------------------------------------------------------
@@ -515,7 +543,7 @@ def why_change(req: Request, tools: Tools, out: Outcome) -> None:
         tools.trace.checkpoint(
             f"decompose:{dim}", explained=round(d.explained_share(), 4), gini=round(d.gini, 4)
         )
-        if d.explained_share() >= dec.EXPLAINED_STOP:  # IF-SYS-104-V04
+        if d.explained_share() >= dec.EXPLAINED_STOP and d.reconciles:  # IF-SYS-104-V04
             tools.trace.state("OBSERVE", stop="explained share reached", dim=dim)
             break
     ranked = dec.rank(found)
@@ -525,6 +553,24 @@ def why_change(req: Request, tools: Tools, out: Outcome) -> None:
         out.limitations.append("no decomposition: " + ", ".join(skipped))
         return
     best = ranked[0]
+    dim_name = req.label(best.dimension).lower()
+    caveats: list[str] = []
+    out.checked_hidden = True
+    if best.hidden:  # OH-07: withheld values are not zeros and are not attributed
+        num(ev, len(best.hidden), "hidden", "count")
+        caveats.append(
+            f"{len(best.hidden)} {dim_name} value(s) are hidden because they describe too few "
+            "people; their change is part of the unexplained remainder."
+        )
+        out.limitations.append(f"some {dim_name} values are hidden for privacy (small cells)")
+        out.quality.append((f"{dim_name} values hidden for privacy", 0.8))
+    if not best.reconciles:  # ACC-M09: the parts do not add up to the measured change
+        caveats.append(
+            f"The breakdown by {dim_name} does not add up to the measured change; read the "
+            "drivers as partial."
+        )
+        out.limitations.append(f"the breakdown by {dim_name} does not reconcile with the total")
+        out.quality.append((f"the breakdown by {dim_name} does not reconcile with the total", 0.6))
     tops = best.top(dec.TOP_K)
     moving = [c.contribution for c in tops[:3] if c.contribution * delta > 0]
     explained = sum(moving) / delta if delta else 0.0  # uncapped: offsets make it exceed 100%
@@ -691,6 +737,7 @@ def why_change(req: Request, tools: Tools, out: Outcome) -> None:
         + (dtxt(best.remainder) if best.remainder else ("+0.0 pts" if points else req.show(mid, 0)))
         + "."
     )
+    sections += caveats
     if skipped:
         sections.append("Not decomposed: " + "; ".join(skipped) + ".")
     sections += complete_lines
@@ -946,6 +993,8 @@ def on_track(req: Request, tools: Tools, out: Outcome) -> None:
     ]
     if mape is not None:
         sents.append(f"Backtest error (MAPE) on the last 7 days of history: {mape:.1f}%.")
+        if mape > MAPE_HIGH:  # ACC-M16: a forecast that missed its own holdout is less certain
+            out.quality.append(("the forecast's backtest error is high", 0.85))
     elapsed = len([d for d in days if d >= w.start])
     sents.append(
         (f"So far: {req.show(mid, so_far)} over {elapsed} days; " if so_far is not None else
@@ -1173,8 +1222,9 @@ def policy_breach(req: Request, tools: Tools, out: Outcome) -> None:
     res = tools.metric_query(q, "measure per entity")
     tv = float(th.value)
     num(ev, tv, "threshold", req.unit(mid)[0])
-    rows = []
+    rows: list[tuple[Any, str | None, float, float, bool | None]] = []
     breaching: dict[Any, list[tuple[str | None, float]]] = {}
+    unattributed: list[float] = []  # rows with no member recorded: not an entity to name
     for rec in res.records():
         v = rec.get(mid)
         if v is None:
@@ -1182,6 +1232,11 @@ def policy_breach(req: Request, tools: Tools, out: Outcome) -> None:
         fv = float(v)
         bad = fv > tv if th.comparator == "lte" else fv < tv
         per = _key_of(rec["period"]) if grain != "none" else None
+        if rec[dim] is None:  # kept in the table; breach is null: there is no one to name
+            rows.append((None, per, fv, tv, None))
+            if bad:
+                unattributed.append(fv)
+            continue
         rows.append((rec[dim], per, fv, tv, bad))
         if bad:
             breaching.setdefault(rec[dim], []).append((per, fv))
@@ -1220,6 +1275,16 @@ def policy_breach(req: Request, tools: Tools, out: Outcome) -> None:
     ]
     if detail:
         sections.insert(1, "Breaches\n" + "\n".join(detail))
+    if unattributed:  # say it, do not report "None" as a breaching entity
+        worst = max(unattributed) if th.comparator == "lte" else min(unattributed)
+        num(ev, len(unattributed), "n_unattributed", "count")
+        num(ev, worst, "unattributed.worst", req.unit(mid)[0])
+        sections.append(
+            f"Not attributed: {len(unattributed)} value(s) {rel} the limit on rows with no "
+            f"{dlab.lower()} recorded (worst {req.show(mid, worst)}); they are not counted "
+            "as anyone's breach."
+        )
+        out.limitations.append(f"some rows have no {dlab.lower()} recorded")
     for t, sc in superseded:
         num(ev, float(t.value), "superseded", req.unit(mid)[0])
         sections.append(
@@ -1244,6 +1309,8 @@ def policy_breach(req: Request, tools: Tools, out: Outcome) -> None:
     out.rows = tuple((r[0], *((r[1],) if grain != "none" else ()), r[2], r[3], r[4]) for r in rows)
     per_entity: dict[Any, float] = {}
     for r0 in rows:
+        if r0[0] is None:  # unattributed rows are not a bar of their own
+            continue
         per_entity[r0[0]] = (
             max(per_entity.get(r0[0], r0[2]), r0[2])
             if th.comparator == "lte"

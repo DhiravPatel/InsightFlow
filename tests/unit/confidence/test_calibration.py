@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 
 from hypothesis import given
@@ -85,3 +86,40 @@ def test_json_round_trip_and_stable_version() -> None:
     assert again.version == cal.version and again.version.startswith("iso-")
     assert again.apply("semantic", 0.8) == cal.apply("semantic", 0.8)
     assert Calibration.fit([("semantic", 0.1, 0)] * 40).version != cal.version
+
+
+def test_a_score_between_blocks_takes_the_lower_block() -> None:
+    """ADR-063: a raw score the fit never saw, between two blocks, is not rounded up. Before,
+    an agentic plan penalised to 0.72 (uncertified metric) was calibrated like the 0.8 plans,
+    erasing the penalty."""
+    pts = [("agentic", 0.384, 0)] * 18 + [("agentic", 0.8, 1)] * 200 + [("agentic", 0.8, 0)]
+    cal = Calibration.fit(pts)
+    assert cal.starts == {"agentic": [0.384, 0.8]}
+    assert cal.apply("agentic", 0.8) == 200 / 201 and cal.apply("agentic", 0.9) == 200 / 201
+    assert cal.apply("agentic", 0.72) == 0.0 and cal.apply("agentic", 0.384) == 0.0
+    again = Calibration.from_json(cal.to_json())
+    assert again.version == cal.version and again.apply("agentic", 0.72) == 0.0
+    legacy = json.loads(cal.to_json())
+    legacy.pop("starts")  # files written before M29 round up, as they did
+    old = Calibration.from_json(json.dumps(legacy))
+    assert old.apply("agentic", 0.72) == 200 / 201 and old.version != cal.version
+
+
+def test_a_score_inside_a_pooled_block_keeps_that_block() -> None:
+    pts = [(0.3, 0)] * 10 + [(0.6, 1)] * 5 + [(0.7, 0)] + [(0.8, 1)] * 30
+    cal = Calibration.fit([("semantic", x, y) for x, y in pts])
+    assert cal.blocks["semantic"] == [(0.3, 0.0, 10), (0.7, 5 / 6, 6), (0.8, 1.0, 30)]
+    assert cal.starts["semantic"] == [0.3, 0.6, 0.8]
+    assert cal.apply("semantic", 0.65) == 5 / 6  # seen range of the pooled block
+    assert cal.apply("semantic", 0.5) == 0.0  # gap below it: the block below
+    assert cal.apply("semantic", 0.75) == 5 / 6  # gap below the top block
+
+
+@given(st.lists(st.tuples(st.floats(0, 1), st.integers(0, 1)), min_size=40, max_size=200))
+def test_calibrated_value_is_monotone_in_the_score(points: list[tuple[float, int]]) -> None:
+    pts = [("semantic", x, y) for x, y in points] + [("semantic", 0.0, 0)] * MIN_FAILURES
+    cal = Calibration.fit(pts)
+    grid = [i / 100 for i in range(101)]
+    values = [cal.apply("semantic", g) for g in grid]
+    known = [v for v in values if v is not None]
+    assert len(known) == len(grid) and known == sorted(known)

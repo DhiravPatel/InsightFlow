@@ -29,20 +29,25 @@ def pav(points: Sequence[tuple[float, int]]) -> list[tuple[float, float, int]]:
     outcomes at one score share one calibrated value (the heuristic score is coarse and ties
     are the common case).
     """
+    return [(hi, v, n) for _, hi, v, n in _pav(points)]
+
+
+def _pav(points: Sequence[tuple[float, int]]) -> list[tuple[float, float, float, int]]:
+    """``pav`` with each block's lowest score too: (lowest, upper, calibrated value, count)."""
     agg: dict[float, list[float]] = {}
     for x, y in points:
         a = agg.setdefault(x, [0.0, 0.0])
         a[0] += float(y)
         a[1] += 1.0
-    blocks: list[list[float]] = []  # [sum_y, count, max_x]
+    blocks: list[list[float]] = []  # [sum_y, count, max_x, min_x]
     for x in sorted(agg):
-        blocks.append([agg[x][0], agg[x][1], x])
+        blocks.append([agg[x][0], agg[x][1], x, x])
         while len(blocks) >= 2 and blocks[-2][0] / blocks[-2][1] > blocks[-1][0] / blocks[-1][1]:
-            s, c, mx = blocks.pop()
+            s, c, mx, _ = blocks.pop()
             blocks[-1][0] += s
             blocks[-1][1] += c
             blocks[-1][2] = mx
-    return [(b[2], b[0] / b[1], int(b[1])) for b in blocks]
+    return [(b[3], b[2], b[0] / b[1], int(b[1])) for b in blocks]
 
 
 def ece(points: Sequence[tuple[float, int]], bins: int = 10) -> float:
@@ -71,10 +76,18 @@ class Calibration:
     #: no fitted answer had, e.g. after a failed check), so such a score stays uncalibrated
     #: instead of inheriting the first block's probability. Absent in older files: no bound.
     lower: dict[str, float] = field(default_factory=dict)
+    #: Lowest raw score seen in each block, per route. A score between two blocks (above one
+    #: block's highest score, below the next block's lowest) was never seen by the fit; it
+    #: takes the lower block's value, the conservative end of what a monotone fit allows
+    #: (ADR-063). Absent in older files: such a score takes the upper block, as before.
+    starts: dict[str, list[float]] = field(default_factory=dict)
 
     @property
     def version(self) -> str:
-        body = json.dumps({"b": self.blocks, "s": self.support}, sort_keys=True)
+        doc: dict[str, object] = {"b": self.blocks, "s": self.support}
+        if self.starts:  # older files keep their version
+            doc["g"] = self.starts
+        body = json.dumps(doc, sort_keys=True)
         return "iso-" + hashlib.sha256(body.encode()).hexdigest()[:10]
 
     @classmethod
@@ -86,15 +99,20 @@ class Calibration:
             cal.support[route] = len(pts)
             if len(pts) < MIN_SUPPORT or sum(1 for _, y in pts if not y) < MIN_FAILURES:
                 continue
-            cal.blocks[route] = pav(pts)
+            fitted = _pav(pts)
+            cal.blocks[route] = [(hi, v, n) for _, hi, v, n in fitted]
+            cal.starts[route] = [lo for lo, *_ in fitted]
             cal.lower[route] = min(s for s, _ in pts)
             cal.ece_by_route[route] = round(ece([(cal._lookup(route, s), y) for s, y in pts]), 4)
         return cal
 
     def _lookup(self, route: str, score: float) -> float:
         blocks = self.blocks[route]
-        idx = bisect.bisect_left([b[0] for b in blocks], score)
-        return blocks[min(idx, len(blocks) - 1)][1]
+        idx = min(bisect.bisect_left([b[0] for b in blocks], score), len(blocks) - 1)
+        starts = self.starts.get(route)
+        if starts and idx > 0 and score < starts[idx]:  # a gap the fit never saw
+            idx -= 1
+        return blocks[idx][1]
 
     def apply(self, route: str, score: float) -> float | None:
         key = (
@@ -116,6 +134,8 @@ class Calibration:
             doc["source"] = self.source
         if self.lower:
             doc["lower"] = self.lower
+        if self.starts:
+            doc["starts"] = self.starts
         if meta:
             doc["meta"] = meta
         return json.dumps(doc, sort_keys=True, indent=1)
@@ -129,6 +149,7 @@ class Calibration:
             d.get("ece", {}),
             str(d.get("source", "")),
             {k: float(v) for k, v in d.get("lower", {}).items()},
+            {k: [float(x) for x in v] for k, v in d.get("starts", {}).items()},
         )
 
 

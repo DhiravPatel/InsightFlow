@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,21 @@ def test_the_shipped_calibration_is_well_formed() -> None:
         assert [b[0] for b in blocks] == sorted(b[0] for b in blocks)
         assert [b[1] for b in blocks] == sorted(b[1] for b in blocks)  # isotonic
         assert all(0.0 <= b[1] <= 1.0 for b in blocks)
+
+
+def test_out_of_fold_reports_each_route_family() -> None:
+    from insightflow.eval import report
+
+    scores = [_score(f"S{i}", i % 9 != 0, 0.85 if i % 9 else 0.6) for i in range(300)]
+    agent = [
+        replace(_score(f"A{i}", i % 7 != 0, 0.8 if i % 7 else 0.4), route="agentic")
+        for i in range(200)
+    ]
+    t = out_of_fold(scores + agent)
+    by = t["by_route"]
+    assert set(by) == {"agentic", "semantic"}
+    assert by["agentic"]["answered"] == 200 and by["agentic"]["wrong"] == 29
+    assert by["semantic"]["answered"] == 300 and by["semantic"]["wrong"] == 34
+    assert sum(c["confident_wrong"] for c in by.values()) == t["confident_wrong"]
+    md = report._t06(t, None)
+    assert "5-fold by case" in md

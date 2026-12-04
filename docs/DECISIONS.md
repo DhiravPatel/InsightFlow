@@ -2373,3 +2373,58 @@ was changed. Measured results are in `docs/PROGRESS.md`.
    - **Limits:** the agentic fit is a single block (every agentic answer at raw ≥ 0.64 maps
      to 0.993), so it cannot separate good agentic answers from bad. The variants share
      the pack generators, so they are not independent data.
+
+## ADR-063 — Agentic confidence and honest decompositions (M29)
+
+**Status:** accepted. Item 6 needs sign-off.
+
+1. **Hidden values are not zeros (OH-07, IF-SYS-105-V01/V02).**
+   - **Problem:** small-cell suppression sets a metric cell to NULL. `why_change` read those
+     NULLs as zero, so a hidden member's "change" was invented. On HRP, "Why did exits rise
+     last month?" named "Customer Support +5" while exits fell by 1: August's department
+     values were hidden.
+   - **Fix:** `TabularResult.hidden` lists each (row, metric) the executor withheld. The
+     decompositions skip hidden members in both periods, so their change stays in the
+     unexplained remainder. A legitimate NULL (no suppression) is not affected. The answer
+     says how many members are hidden.
+2. **A breakdown should add up (ACC-M09).** `Decomposition.unreconciled` is the share of the
+   KPI change the members do not add up to; a breakdown reconciles within 5%. Ranking puts
+   reconciling breakdowns first, then Gini, then explained share. The 80% early stop needs
+   a reconciling breakdown. When the chosen one does not reconcile, the answer says so ("does
+   not add up to the measured change; read the drivers as partial"), adds a limitation and
+   lowers the score.
+3. **Agentic raw score (ACC-M16).** It starts at 0.8 and is multiplied by each factor that
+   applies; every factor is a stated reason:
+   - the breakdown does not reconcile ×0.6, members hidden ×0.8, forecast backtest MAPE
+     above 50% ×0.85 (template signals);
+   - approximate filter value (its quality), approximate metric match (its confidence, at
+     least 0.5), assumptions ×0.95, uncertified metrics ×0.9, partial ×0.8, truncated
+     results ×0.8, small cells hidden elsewhere in the plan ×0.9, removed sentences ×0.8.
+   - **The factor values are heuristic.** They order answers; calibration (where enabled)
+     turns them into probabilities. They were not tuned on the corpus.
+4. **A calibrated score is never rounded up across a gap (IF-SYS-111-V02).** Blocks recorded
+   only their highest score, and a score between two blocks took the upper one. So an
+   agentic plan lowered to 0.72 (uncertified metric) calibrated like the clean 0.8 plans,
+   which would have cancelled item 3 wherever calibration is on. Fits now record each
+   block's lowest score (`starts`); a score in a gap takes the lower block, the conservative
+   end of what a monotone fit allows. Files without `starts` keep the old lookup and version.
+5. **Unattributed rows are not an entity (IF-SYS-107-V04).** Found by the M29 study
+   (GC-RST-0157 on the 42:small fixture): bills with no captain formed a NULL group, and the
+   policy-breach answer listed "None" as a captain who broke the limit, at full confidence.
+   Those rows now stay in the table with a null breach flag (no one to name), are left out of
+   the chart, and are reported in a "Not attributed" sentence with traced numbers and a
+   limitation. A first fix dropped the rows instead; on the 7:tiny and 1009:tiny fixtures,
+   where every void in scope was unattributed, that left the answer without its threshold
+   column, so the rows were kept.
+6. **EV-05 waiver for GC-HRP-0038 (needs sign-off).**
+   - **Why:** on the tiny fixture every department, location and grade value of voluntary
+     attrition is suppressed. Before M29 the agent named location drivers built from those
+     hidden values at confidence 0.8, and the scorer (member names only) passed it. Now
+     only one employment_type member is visible, so overlap is 1 of 2 and the case fails,
+     with the answer saying why and scoring low (0.384).
+   - **What was done:** the case is listed in `tests/golden/eval_waivers.txt` with this
+     reason. The scorer is unchanged and the case still counts as a failure in ACC-T03.
+     GC-HRP-0022 (exits) newly passes and is locked into the baseline.
+   - **Sign-off asked:** keep the waiver, or score why-change against only the members the
+     principal may see.
+7. **Measured:** see item 8 (filled from `make eval-calibration`).

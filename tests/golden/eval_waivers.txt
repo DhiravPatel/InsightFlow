@@ -1,2 +1,11 @@
-# EV-05 waivers: one "CASE|language" per line with the reason above it. Empty on purpose:
-# the baseline already records today's failures as failures, so nothing needs waiving.
+# EV-05 waivers: one "CASE|language" per line with the reason above it. The baseline records
+# today's failures as failures; a waiver is only for a case that passed before for the wrong reason.
+
+# M29 / ADR-063: on the tiny fixture every department, location and grade value of voluntary
+# attrition is a suppressed small cell (OH-07). Before M29 the agent read those withheld values
+# as zeros and named location drivers built from them at confidence 0.8; the scorer compares
+# member names only, so that passed. The agent now withholds them, answers with the one visible
+# employment_type member plus the unexplained remainder, and scores low (0.384). The reference
+# top-2 includes the hidden "contract" member, so overlap is 1 of 2.
+GC-HRP-0038|en
+GC-HRP-0038|hinglish

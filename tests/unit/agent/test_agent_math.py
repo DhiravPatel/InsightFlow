@@ -172,3 +172,36 @@ def test_targets_and_units() -> None:
     assert extract_target("Owner: finance.") is None
     assert units_compatible("percent", "percent") and not units_compatible("percent", "currency")
     assert units_compatible("count", "quantity") and not units_compatible("currency", "count")
+
+
+def test_hidden_members_are_not_zeros_and_stay_in_the_remainder() -> None:
+    """OH-07 / M29: a value withheld by small-cell suppression gets no contribution."""
+    before = {"a": 1.0, "b": None, "c": None}  # b and c hidden in the earlier period
+    after = {"a": None, "b": 5.0, "c": 1.0}  # a hidden in the later period
+    d = additive("dept", before, after, 7, 6, hidden={"a", "b", "c"})
+    assert d.contributions == [] and d.hidden == ["a", "b", "c"]
+    assert d.remainder == pytest.approx(-1.0)  # the whole measured change is unexplained
+    naive = additive("dept", before, after, 7, 6)  # what the agent used to do
+    assert next(c for c in naive.contributions if c.member == "b").contribution == 5.0
+    part = additive("dept", {"a": 3.0, "b": 2.0}, {"a": 1.0, "b": None}, 5, 4, hidden={"b"})
+    assert [c.member for c in part.contributions] == ["a"] and part.hidden == ["b"]
+    m = mix_rate("dept", {"a": (1, 10), "b": (None, None)}, {"a": (2, 10), "b": (3, 10)},
+                 hidden={"b"})  # fmt: skip
+    assert [c.member for c in m.contributions] == ["a"] and m.hidden == ["b"]
+
+
+def test_ranking_prefers_a_breakdown_that_reconciles() -> None:
+    from insightflow.agent.decompose import RECONCILE_TOL, unreconciled
+
+    assert unreconciled(-1.0, -1.0, 7, 6) == 0.0
+    assert unreconciled(5.0, -1.0, 7, 6) == pytest.approx(6.0)  # parts +5 vs total -1
+    assert unreconciled(0.97, 1.0, 100, 101) == pytest.approx(0.03)
+    assert unreconciled(0.97, 1.0, 100, 101) <= RECONCILE_TOL
+    assert unreconciled(1.0, 0.0, 5, 5) == float("inf")
+    # a suppressed breakdown looks concentrated (one visible member): it must not win
+    fake = additive("dept", {"x": 0.0, "y": 0.0}, {"x": 5.0, "y": 0.0}, 7, 6)
+    fake.unreconciled = unreconciled(5.0, -1.0, 7, 6)
+    real = additive("type", {"p": 4.0, "q": 3.0}, {"p": 3.5, "q": 2.5}, 7, 6)
+    assert fake.gini > real.gini  # concentration alone would pick the suppressed breakdown
+    assert not fake.reconciles and real.reconciles
+    assert [d.dimension for d in rank([fake, real])] == ["type", "dept"]

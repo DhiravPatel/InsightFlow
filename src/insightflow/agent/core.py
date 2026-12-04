@@ -181,6 +181,12 @@ class Outcome:
     plan: IRDocument | None = None
     metric_ids: list[str] = field(default_factory=list)
     reason: str = ""
+    #: ACC-M16 confidence features: (reason shown to the user, factor in (0, 1]) for each
+    #: thing that makes this answer less certain (e.g. a breakdown that does not reconcile).
+    quality: list[tuple[str, float]] = field(default_factory=list)
+    #: True when the template judged small-cell suppression in what it reports itself (a
+    #: hidden value in a dimension it explored but did not use does not lower confidence).
+    checked_hidden: bool = False
 
 
 def num(evidence: EvidenceBundle, value: Any, name: str, unit: str | None = None) -> Any:
