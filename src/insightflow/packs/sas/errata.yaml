@@ -1,0 +1,16 @@
+# Corrections to spec golden cases that contradict themselves (ADR-064).
+# golden.yaml stays exactly as extracted from the spec; each erratum names the spec
+# value it replaces, and loading fails if the spec case no longer has it.
+errata:
+  - case: GC-SAS-0014
+    field: time
+    spec: as_of_now
+    corrected: yesterday
+    reason: >-
+      the phrasings ask for yesterday's value ("yesterday" / "kal") but the spec's expected IR reads the state as of now; a state metric differs between the two whenever it changed today, so the case passed only on fixtures where it had not. The question's explicit time wins.
+  - case: GC-SAS-0078
+    field: time
+    spec: as_of_now
+    corrected: yesterday
+    reason: >-
+      the phrasings ask for yesterday's value ("yesterday" / "kal") but the spec's expected IR reads the state as of now; a state metric differs between the two whenever it changed today, so the case passed only on fixtures where it had not. The question's explicit time wins.

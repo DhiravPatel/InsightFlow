@@ -200,6 +200,47 @@ def _t06(t: dict[str, Any], study: dict[str, Any] | None) -> str:
     return out
 
 
+def _evidence_line(s: dict[str, Any]) -> list[str]:
+    """How many answers were kept from "high" for thin evidence (ADR-065)."""
+    t = s["ACC-T06_confident_wrong"]
+    if "capped_for_evidence" not in t:
+        return []
+    return [
+        f"High band needs a 95% lower bound >= 97% precision in its calibration block (XI.3, "
+        f"ADR-065); {t['capped_for_evidence']} answers were capped at medium for thin "
+        "evidence. Shown probabilities are floored to 3 decimals and never exceed 0.999.",
+        "",
+    ]
+
+
+def _errata_line(ids: list[str]) -> str:
+    if not ids:
+        return "Spec errata applied: none."
+    return (
+        f"Spec errata applied (self-contradictory spec cases, ADR-064): {len(ids)} cases, "
+        + ", ".join(ids)
+        + "."
+    )
+
+
+def _cw_table(cases: list[dict[str, Any]]) -> list[str]:
+    """Each confident-wrong answer of the out-of-fold study, so it can be diagnosed."""
+    if not cases:
+        return []
+    return [
+        "Confident-wrong answers (out of fold), to fix:",
+        "",
+        "| Case | Language | Fixture | Level | Route | Raw | Calibrated |",
+        "|---|---|---|---|---|---|---|",
+        *(
+            f"| {c['case']} | {c['language']} | {c['fixture']} | {c['level']} | {c['route']} "
+            f"| {c['raw']} | {c['calibrated']} |"
+            for c in cases
+        ),
+        "",
+    ]
+
+
 def _followups(f: dict[str, Any] | None) -> str:
     if not f or not f["all"]["n"]:
         return "not measured"
@@ -240,11 +281,14 @@ def to_markdown(doc: dict[str, Any]) -> str:
         f"{s['phrasings_skipped']}. Queries executed: {s['cost']['queries']}. Wall time per "
         f"phrasing p50 {s['cost']['wall_ms_p50']} ms, p95 {s['cost']['wall_ms_p95']} ms.",
         "",
+        _errata_line(s.get("spec_errata") or []),
+        "",
         f"Calibration: ECE out-of-fold {s['ACC-T06_confident_wrong']['ece_out_of_fold']}; "
         f"answers with a calibrated band {s['ACC-T06_confident_wrong']['calibrated_answers']}/"
         f"{s['ACC-T06_confident_wrong']['answered']}; high-band answers "
         f"{s['ACC-T06_confident_wrong']['high_band_answers']}.",
         "",
+        *_evidence_line(s),
     ]
     routes = s["ACC-T06_confident_wrong"].get("by_route") or {}
     if routes:
@@ -261,6 +305,7 @@ def to_markdown(doc: dict[str, Any]) -> str:
                 f"| {r} | {c['answered']} | {c['wrong']} | {c['calibrated']} | {c['high']} | {cw} |"
             )
         lines.append("")
+    lines += _cw_table(s["ACC-T06_confident_wrong"].get("confident_wrong_cases") or [])
     for title, key in (
         ("Level", "by_level"),
         ("Domain", "by_domain"),

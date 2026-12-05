@@ -100,9 +100,24 @@ def test_confidence_is_capped_until_calibrated_then_uses_calibration(app: Any) -
     assert r.confidence.calibrated is False and r.confidence.band in ("medium", "low")
     assert any(reason.startswith("uncalibrated") for reason in r.confidence.reasons)
     raw = r.confidence.score
-    samples = [("semantic", raw, 1)] * 40 + [("semantic", raw / 4, 0)] * 40
+    # 200 correct answers: enough evidence for "high" (ADR-065; 40 would be capped at medium).
+    samples = [("semantic", raw, 1)] * 200 + [("semantic", raw / 4, 0)] * 40
     app.client._service.calibration = Calibration.fit(samples)
     r2 = app.ask("orders by daypart last month")
     assert r2.confidence.calibrated is True
-    assert r2.confidence.band == "high" and r2.confidence.score == pytest.approx(1.0)
+    # Never shown as certain (ADR-065): an all-correct block shows 0.999, not 1.0.
+    assert r2.confidence.band == "high" and r2.confidence.score == pytest.approx(0.999)
     assert not any(reason.startswith("uncalibrated") for reason in r2.confidence.reasons)
+
+
+def test_thin_calibration_evidence_caps_high_at_medium_and_says_so(app: Any) -> None:
+    """XI.3 / ADR-065: 40 correct answers out of 40 have not shown >= 97% precision."""
+    raw = app.ask("orders by city last month").confidence.score
+    samples = [("semantic", raw, 1)] * 40 + [("semantic", raw / 4, 0)] * 40
+    app.client._service.calibration = Calibration.fit(samples)
+    r = app.ask("orders by outlet last month")
+    assert r.confidence.calibrated is True and r.confidence.score == pytest.approx(0.999)
+    assert r.confidence.band == "medium"
+    assert "capped at medium: high precision was seen on only 40 similar answers" in (
+        r.confidence.reasons
+    )

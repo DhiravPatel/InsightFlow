@@ -65,6 +65,8 @@ class Case:
     follow_up: bool = False
     template: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    #: Spec corrections applied to this case (errata.yaml, ADR-064), as readable notes.
+    errata: tuple[str, ...] = ()
 
     @classmethod
     def from_yaml(cls, d: dict[str, Any]) -> Case:
@@ -98,12 +100,47 @@ class Case:
         return sorted(set(found))
 
 
+class ErratumError(ValueError):
+    """An erratum that no longer matches the spec case it corrects."""
+
+
+def apply_errata(cases: list[Case], errata: list[dict[str, Any]]) -> list[Case]:
+    """Correct spec cases that contradict themselves (ADR-064), e.g. a phrasing that says
+    "yesterday" with an expected time of "as of now". Each erratum names the spec value it
+    replaces; if the spec case no longer has it (re-extracted, fixed upstream), loading fails
+    instead of silently overriding the new spec."""
+    by_id = {c.id: c for c in cases}
+    fixed: dict[str, Case] = {}
+    for e in errata:
+        cid, fld = e["case"], e["field"]
+        c = fixed.get(cid) or by_id.get(cid)
+        if c is None:
+            raise ErratumError(f"erratum for unknown case {cid}")
+        if c.expected.get(fld) != e["spec"]:
+            raise ErratumError(
+                f"erratum for {cid}.{fld} expects spec value {e['spec']!r}, "
+                f"found {c.expected.get(fld)!r}"
+            )
+        if not str(e.get("reason", "")).strip():
+            raise ErratumError(f"erratum for {cid}.{fld} gives no reason")
+        note = f"spec erratum: {fld} {e['spec']} -> {e['corrected']} (ADR-064)"
+        fixed[cid] = replace(
+            c, expected={**c.expected, fld: e["corrected"]}, errata=(*c.errata, note)
+        )
+    return [fixed.get(c.id, c) for c in cases]
+
+
 def load_cases(
-    raw_cases: list[dict[str, Any]], paraphrases: dict[str, dict[str, str]] | None = None
+    raw_cases: list[dict[str, Any]],
+    paraphrases: dict[str, dict[str, str]] | None = None,
+    errata: list[dict[str, Any]] | None = None,
 ) -> list[Case]:
     """``paraphrases`` (case id -> language -> text) replaces placeholder phrasings only; a
-    concrete spec phrasing is never overridden."""
+    concrete spec phrasing is never overridden. ``errata`` correct self-contradictory spec
+    cases (``apply_errata``)."""
     cases = [Case.from_yaml(c) for c in raw_cases]
+    if errata:
+        cases = apply_errata(cases, errata)
     if not paraphrases:
         return cases
     out = []

@@ -55,6 +55,7 @@ class PackRun:
     doc_scores: list[dict[str, Any]] = field(default_factory=list)
     conversation_scores: list[dict[str, Any]] = field(default_factory=list)
     wall_s: float = 0.0
+    errata: list[str] = field(default_factory=list)  # case ids corrected by errata.yaml
 
 
 def _band(score: float | None) -> str | None:
@@ -363,7 +364,7 @@ def run_pack(
             list(env.certified),
             dict(env.certification_blocked),
         )
-        for case in load_cases(pack.cases, pack.paraphrases()):
+        for case in load_cases(pack.cases, pack.paraphrases(), pack.errata()):
             if case_filter and not case_filter(case):
                 continue
             for ph in case.phrasings:
@@ -384,6 +385,11 @@ def run_pack(
                         "reason": "fixture has no value for the placeholder",
                     }
                 )
+            for s in scores:
+                s.fixture = f"{seed}:{size}"
+                s.notes += list(case.errata)
+            if case.errata:
+                run.errata.append(case.id)
             run.scores += scores
         run.doc_scores = run_doc_questions(env)
         run.conversation_scores = run_conversations(env)
@@ -428,12 +434,15 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
 
 
 def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
-    """Grouped k-fold: fit on the other folds, apply to this one (ACC-T06)."""
+    """Grouped k-fold: fit on the other folds, apply to this one (ACC-T06). The band is the
+    one an answer would report (``Calibration.assess``: evidence-gated "high", ADR-065)."""
     by_fold: dict[int, list[Score]] = defaultdict(list)
     for s in scores:
         by_fold[zlib.crc32(s.case_id.encode()) % folds].append(s)  # stable, by case id
     probs: list[tuple[float, int]] = []
     confident_wrong = answered = calibrated_n = high = high_ok = 0
+    cw_cases: list[dict[str, Any]] = []  # each confident-wrong answer, to act on
+    capped = 0  # answers kept from "high" for thin evidence (ADR-065)
     by_route: dict[str, dict[str, int]] = defaultdict(
         lambda: {"answered": 0, "wrong": 0, "calibrated": 0, "high": 0, "confident_wrong": 0}
     )
@@ -447,19 +456,33 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
             fam = by_route[_family(s.route)]
             fam["answered"] += 1
             fam["wrong"] += int(not s.correct)
-            p = cal.apply(_family(s.route), s.confidence)
-            if p is None:
+            a = cal.assess(_family(s.route), s.confidence)
+            if a is None:
                 continue
+            p = cal.apply(_family(s.route), s.confidence) or 0.0
             calibrated_n += 1
             fam["calibrated"] += 1
+            capped += int(a.capped is not None)
             probs.append((p, int(s.correct)))
-            if _band(p) == "high":
+            if a.band == "high":
                 high += 1
                 fam["high"] += 1
                 high_ok += int(s.correct)
                 if not s.correct:
                     confident_wrong += 1
                     fam["confident_wrong"] += 1
+                    cw_cases.append(
+                        {
+                            "case": s.case_id,
+                            "language": s.language,
+                            "fixture": s.fixture,
+                            "level": s.level,
+                            "route": s.route,
+                            "raw": s.confidence,
+                            "calibrated": round(p, 4),
+                            "question": s.question,
+                        }
+                    )
     # In-sample (fit and applied on the same answers): optimistic, reported only beside the
     # out-of-fold figure, e.g. when too few answers are wrong to fit each fold.
     full = Calibration.fit(calibration_samples(scores))
@@ -467,14 +490,15 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
     for s in scores:
         if s.status not in ("answered", "partial") or s.confidence is None:
             continue
-        p_in = full.apply(_family(s.route), s.confidence)
-        if p_in is None:
+        a_in = full.assess(_family(s.route), s.confidence)
+        if a_in is None:
             continue
         in_n += 1
-        if _band(p_in) == "high" and not s.correct:
+        if a_in.band == "high" and not s.correct:
             in_wrong += 1
     return {
         "folds": folds,
+        "capped_for_evidence": capped,
         "in_sample_calibrated": in_n,
         "in_sample_confident_wrong": in_wrong,
         "wrong_answers": sum(
@@ -493,6 +517,9 @@ def out_of_fold(scores: Sequence[Score], folds: int = FOLDS) -> dict[str, Any]:
             r: {**c, "confident_wrong_ci95": wilson(c["confident_wrong"], c["answered"])}
             for r, c in sorted(by_route.items())
         },
+        "confident_wrong_cases": sorted(
+            cw_cases, key=lambda c: (c["case"], c["language"], c["fixture"])
+        ),
     }
 
 
@@ -560,6 +587,7 @@ def summarize(runs: Sequence[PackRun]) -> dict[str, Any]:
     return {
         "phrasings_scored": len(scores),
         "phrasings_skipped": sum(len(r.skipped) for r in runs),
+        "spec_errata": sorted(c for r in runs for c in r.errata),
         "ACC-T01_llm_off_L1_L5": _rate([s.correct for s in l15]),
         "ACC-T02_result_match_L1_L5_executable": _rate(
             [bool(s.result_ok) for s in l15 if s.result_ok is not None]

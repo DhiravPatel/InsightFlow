@@ -157,11 +157,22 @@ lack the per-block `starts` and keep rounding up; refit to get the conservative 
 Cached answers are keyed by the calibration version, so installing one never serves an old
 band.
 
+"High" means at least 97% historical precision for similar answers (XI.3), so it needs
+evidence: the calibration block the score falls in must have a 95% lower bound of at least
+97% precision. An all-correct block needs about 125 answers. A thinner block is capped at
+medium, with the reason "capped at medium: high precision was seen on only N similar
+answers". The shown probability is floored to 3 decimals and never exceeds 0.999.
+
 Agentic answers start from a raw score of 0.8 and are lowered when a check finds a problem:
 a breakdown whose parts do not add up to the measured change (×0.6), members hidden by
 small-cell suppression (×0.8), a forecast whose backtest error is above 50% MAPE (×0.85),
 truncated results, removed sentences, assumptions, an uncertified or partial plan. The
 reasons list every factor that applied.
+
+A metric the question did not name exactly lowers the score, with the reason "the metric was
+inferred, not named exactly (see assumptions)": ×0.9 for a word several metrics share that
+the asker's role resolved ("'stock' read as Stock value (default for your role)"), for a
+spelling correction and for ignored words; ×0.95 for a follow-up that inherits the metric.
 
 ## Conversation state (IF-SYS-031)
 

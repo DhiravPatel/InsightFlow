@@ -107,3 +107,23 @@ def test_out_of_fold_reports_each_route_family() -> None:
     assert sum(c["confident_wrong"] for c in by.values()) == t["confident_wrong"]
     md = report._t06(t, None)
     assert "5-fold by case" in md
+
+
+def test_each_confident_wrong_answer_is_listed_with_its_fixture() -> None:
+    """M30: the study names every confident-wrong answer (case, language, fixture), so each
+    can be diagnosed; before, only the count was reported."""
+    from insightflow.eval import report
+
+    # Enough correct answers at 0.85 that the block keeps a >= 97% lower bound (ADR-065).
+    scores = [_score(f"S{i}", i % 9 != 0, 0.85 if i % 9 else 0.6) for i in range(900)]
+    bad = [replace(_score(f"W{i}", False, 0.85, "hinglish"), fixture="7:tiny") for i in range(3)]
+    t = out_of_fold(scores + bad)
+    cases = t["confident_wrong_cases"]
+    assert len(cases) == t["confident_wrong"] == 3
+    assert {(c["case"], c["language"], c["fixture"]) for c in cases} == {
+        (f"W{i}", "hinglish", "7:tiny") for i in range(3)
+    }
+    assert all(c["raw"] == 0.85 and c["calibrated"] >= 0.97 for c in cases)
+    table = report._cw_table(cases)
+    assert "| W0 | hinglish | 7:tiny | L1 | semantic | 0.85 |" in "\n".join(table)
+    assert report._cw_table([]) == []

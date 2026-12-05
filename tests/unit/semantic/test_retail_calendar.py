@@ -364,6 +364,8 @@ def test_agent_windows_use_the_metric_calendar_not_the_first_one(
             names = [c.name for c in cq.output]
 
             class R:
+                hidden: tuple[tuple[int, str], ...] = ()  # TabularResult (M29): no suppression
+
                 def records(self) -> list[dict[str, object]]:
                     return [dict(zip(names, r, strict=True)) for r in res.rows]
 

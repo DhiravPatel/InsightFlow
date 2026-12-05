@@ -7,25 +7,55 @@
     18
    ],
    [
+    0.48,
+    1.0,
+    28
+   ],
+   [
+    0.581,
+    1.0,
+    3
+   ],
+   [
+    0.64,
+    1.0,
+    34
+   ],
+   [
+    0.68,
+    1.0,
+    141
+   ],
+   [
+    0.684,
+    1.0,
+    13
+   ],
+   [
+    0.72,
+    1.0,
+    12
+   ],
+   [
     0.8,
-    0.9989429175475687,
-    1892
+    1.0,
+    1661
    ]
   ],
   "semantic": [
    [
     0.767,
-    0.9095238095238095,
-    420
+    0.9122137404580153,
+    524
    ],
    [
     0.807,
-    0.9975331483194573,
-    3243
+    1.0,
+    3139
    ],
    [
     0.85,
-    0.9978787343114726,
+    1.0,
     5657
    ]
   ]
@@ -42,11 +72,29 @@
   "answers": 11230,
   "command": "make eval-calibration",
   "fitted_on": "golden corpus, 12 packs, 3170 phrasings x 4 fixture variants (42:tiny, 7:tiny, 1009:tiny, 42:small); synthetic pack data",
-  "generated": "2026-12-03",
+  "generated": "2026-12-04",
   "insightflow": "0.1.0",
-  "out_of_fold_confident_wrong": "22/11230 (0.20%, 95% CI 0.13-0.30%)"
+  "out_of_fold_confident_wrong": "0/11230 (0.00%, 95% CI 0.00-0.03%)",
+  "spec_errata": "5 cases corrected by packs/*/errata.yaml (ADR-064)"
  },
  "source": "golden corpus (builtin)",
+ "starts": {
+  "agentic": [
+   0.384,
+   0.48,
+   0.581,
+   0.64,
+   0.68,
+   0.684,
+   0.72,
+   0.8
+  ],
+  "semantic": [
+   0.396,
+   0.807,
+   0.85
+  ]
+ },
  "support": {
   "agentic": 1910,
   "semantic": 9320

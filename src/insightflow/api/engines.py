@@ -20,6 +20,7 @@ from insightflow.agent.templates import Request
 from insightflow.api.response import KPI, Action, AskResponse, Confidence, DataBlock, Narrative
 from insightflow.charts import agentic as chart_builders
 from insightflow.claims.checker import FALLBACK, check, split_sentences
+from insightflow.confidence.calibration import Calibration
 from insightflow.execute.coordinator import ExecutionResult
 from insightflow.ir.document import IRDocument, ir_hash
 from insightflow.ir.nodes import MetricQuery
@@ -52,18 +53,33 @@ def _json(v: Any) -> Any:
 
 def _confidence(svc: AskService, route: str, score: float, reasons: list[str]) -> Confidence:
     score = round(min(score, 0.96), 3)
-    cal = svc.calibration.apply(route, score) if svc.calibration else None
-    if cal is None:
-        reasons.insert(0, "uncalibrated: no confidence calibration has been fitted for this route")
-        return Confidence(
-            score=score,
-            band="medium" if score >= 0.6 else "low",
-            reasons=tuple(reasons),
-            calibrated=False,
-        )
-    prob = round(cal, 3)
-    band = "high" if prob >= 0.97 else "medium" if prob >= 0.85 else "low"
-    return Confidence(score=prob, band=band, reasons=tuple(reasons), calibrated=True)
+    calibrated = calibrated_confidence(svc.calibration, route, score, reasons)
+    if calibrated is not None:
+        return calibrated
+    reasons.insert(0, "uncalibrated: no confidence calibration has been fitted for this route")
+    return Confidence(
+        score=score,
+        band="medium" if score >= 0.6 else "low",
+        reasons=tuple(reasons),
+        calibrated=False,
+    )
+
+
+def calibrated_confidence(
+    cal: Calibration | None, route: str, score: float, reasons: list[str]
+) -> Confidence | None:
+    """The calibrated confidence every route reports (IF-SYS-111-V03, XI.3, ADR-065), or None
+    when the route is uncalibrated. The probability is never shown as 1.0, and "high" needs a
+    calibration block whose 95% lower bound shows >= 97% precision; otherwise the answer is
+    capped at medium and says why."""
+    a = cal.assess(route, score) if cal is not None else None
+    if cal is None or a is None:
+        return None
+    src = f", {cal.source}" if cal.source else ""
+    reasons.insert(0, f"calibrated ({cal.version}{src}) from raw score {score}")
+    if a.capped:
+        reasons.append(a.capped)
+    return Confidence(score=a.probability, band=a.band, reasons=tuple(reasons), calibrated=True)
 
 
 def answer_rag(svc: AskService, p: Plan, now: datetime) -> AskResponse:

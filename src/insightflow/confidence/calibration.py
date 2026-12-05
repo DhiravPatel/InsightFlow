@@ -12,6 +12,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,46 @@ def _pav(points: Sequence[tuple[float, int]]) -> list[tuple[float, float, float,
             blocks[-1][1] += c
             blocks[-1][2] = mx
     return [(b[3], b[2], b[0] / b[1], int(b[1])) for b in blocks]
+
+
+#: A probability is an estimate; it is never shown as certain (ADR-065).
+SHOWN_MAX = 0.999
+#: XI.3: "high" means >= 97% historical precision for similar cases. A block whose 95% Wilson
+#: lower bound is below this has not shown it (a few all-correct answers), so its answers are
+#: capped at "medium" (ADR-065). An all-correct block needs about 125 answers.
+HIGH = 0.97
+MEDIUM = 0.85
+
+
+def wilson_lower(k: float, n: float, z: float = 1.96) -> float:
+    """Lower end of the 95% Wilson score interval for k successes in n trials."""
+    if n <= 0:
+        return 0.0
+    p = k / n
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, centre - half)
+
+
+def shown(probability: float) -> float:
+    """The calibrated probability as shown: floored to 3 decimals, never 1.0 (ADR-065)."""
+    return min(math.floor(probability * 1000) / 1000, SHOWN_MAX)
+
+
+def band(probability: float) -> str:
+    """XI.3 bands of a shown probability: high >= 0.97, medium 0.85-0.97, low < 0.85."""
+    return "high" if probability >= HIGH else "medium" if probability >= MEDIUM else "low"
+
+
+@dataclass(frozen=True, slots=True)
+class Assessment:
+    """A calibrated answer's confidence: shown probability, band, and why it was capped."""
+
+    probability: float
+    band: str
+    support: int  # answers in the calibration block this score fell in
+    capped: str | None = None  # the reason "high" was not given, if it was capped
 
 
 def ece(points: Sequence[tuple[float, int]], bins: int = 10) -> float:
@@ -106,15 +147,18 @@ class Calibration:
             cal.ece_by_route[route] = round(ece([(cal._lookup(route, s), y) for s, y in pts]), 4)
         return cal
 
-    def _lookup(self, route: str, score: float) -> float:
+    def _block(self, route: str, score: float) -> tuple[float, float, int]:
         blocks = self.blocks[route]
         idx = min(bisect.bisect_left([b[0] for b in blocks], score), len(blocks) - 1)
         starts = self.starts.get(route)
         if starts and idx > 0 and score < starts[idx]:  # a gap the fit never saw
             idx -= 1
-        return blocks[idx][1]
+        return blocks[idx]
 
-    def apply(self, route: str, score: float) -> float | None:
+    def _lookup(self, route: str, score: float) -> float:
+        return self._block(route, score)[1]
+
+    def _key(self, route: str, score: float) -> str | None:
         key = (
             "semantic"
             if route in ("cache", "verified_query") and "semantic" in self.blocks
@@ -122,7 +166,30 @@ class Calibration:
         )
         if key not in self.blocks or score < self.lower.get(key, float("-inf")):
             return None
-        return self._lookup(key, score)
+        return key
+
+    def apply(self, route: str, score: float) -> float | None:
+        """The calibrated probability (isotonic block mean), or None when uncalibrated."""
+        key = self._key(route, score)
+        return None if key is None else self._lookup(key, score)
+
+    def assess(self, route: str, score: float) -> Assessment | None:
+        """The confidence an answer reports (XI.3, ADR-065): the shown probability, its band,
+        and "high" only when the block's 95% lower bound shows >= 97% precision."""
+        key = self._key(route, score)
+        if key is None:
+            return None
+        _, value, n = self._block(key, score)
+        p = shown(value)
+        b = band(p)
+        if b == "high" and wilson_lower(value * n, n) < HIGH:
+            return Assessment(
+                p,
+                "medium",
+                n,
+                f"capped at medium: high precision was seen on only {n} similar answers",
+            )
+        return Assessment(p, b, n)
 
     def to_json(self, **meta: object) -> str:
         doc: dict[str, object] = {

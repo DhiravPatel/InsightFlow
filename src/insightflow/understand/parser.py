@@ -118,6 +118,7 @@ _GRAIN_WORDS = {
     "monthly": "month",
     "month by month": "month",
 }
+_GRAIN_RX = re.compile(r"\b(" + "|".join(sorted(_GRAIN_WORDS, key=len, reverse=True)) + r")\b")
 _PERSONA_TIME: dict[str, RelativeRange | None] = {
     "frontline": RelativeRange(unit="day", phrase="today (persona default)"),
     "team_lead": RelativeRange(unit="day", phrase="today (persona default)"),
@@ -426,6 +427,7 @@ class Tier0Parser:
             for p, (k, ids) in hits.items()
             if k == "one" and any(self.model.model.metric(i) for i in ids)
         }
+        role_default = False
         for pos in sorted(hits):
             kind, ids = hits[pos]
             mids = [i for i in ids if self.model.model.metric(i)]
@@ -446,6 +448,7 @@ class Tier0Parser:
                     u.assumptions.append(f"'{tokens[pos]}' read as {self._label(choose_metric)}")
                 elif len(preferred) == 1:
                     metrics.append(preferred[0])
+                    role_default = True
                     u.assumptions.append(
                         f"'{tokens[pos]}' read as {self._label(preferred[0])} "
                         f"(default for your role)"
@@ -483,6 +486,8 @@ class Tier0Parser:
             )
         u.metrics = metrics
         u.metric_confidence = 1.0 if metrics and not ambiguous_metric else 0.0
+        if role_default:  # several metrics fit the word; the role picked one (ACC-M16)
+            u.metric_confidence *= 0.9
         if q.corrections:
             u.metric_confidence *= 0.9
             u.assumptions.append(
@@ -676,7 +681,10 @@ class Tier0Parser:
 
         grain = "none"
         if "trend" in cues:
-            grain = next((g for w, g in _GRAIN_WORDS.items() if re.search(rf"\b{w}\b", text)), "")
+            # The first grain word outside a metric's name: "Daily active users trend
+            # monthly" is monthly (a dictionary-order scan read "daily" from the name).
+            gm = outside_metric(_GRAIN_RX)
+            grain = _GRAIN_WORDS[gm.group(1)] if gm else ""
             if not grain:
                 unit = getattr(time_ranges[0], "unit", "month")
                 grain = (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -123,3 +124,44 @@ def test_calibrated_value_is_monotone_in_the_score(points: list[tuple[float, int
     values = [cal.apply("semantic", g) for g in grid]
     known = [v for v in values if v is not None]
     assert len(known) == len(grid) and known == sorted(known)
+
+
+def test_a_probability_is_never_shown_as_certain() -> None:
+    """ADR-065: shown probabilities are floored to 3 decimals and never exceed 0.999."""
+    from insightflow.confidence.calibration import SHOWN_MAX, shown
+
+    assert shown(1.0) == SHOWN_MAX == 0.999
+    assert shown(0.99789) == 0.997  # floored, not rounded up
+    assert shown(0.5) == 0.5 and shown(0.0) == 0.0
+
+
+def test_wilson_lower_bound_known_values() -> None:
+    from insightflow.confidence.calibration import wilson_lower
+
+    assert wilson_lower(0, 100) == 0.0 and wilson_lower(0, 0) == 0.0
+    assert wilson_lower(10, 100) == pytest.approx(0.05523, abs=1e-4)
+    assert wilson_lower(100, 100) == pytest.approx(0.96301, abs=1e-4)
+    assert wilson_lower(124, 124) < 0.97 <= wilson_lower(125, 125)  # all-correct: ~125 needed
+
+
+def test_high_needs_evidence_of_97_percent_precision() -> None:
+    """XI.3: "high" means >= 97% historical precision. 40 correct answers out of 40 have not
+    shown that (95% lower bound 0.912), so such answers are capped at medium and say why."""
+    thin = Calibration.fit([("semantic", 0.8, 1)] * 40 + [("semantic", 0.4, 0)] * MIN_FAILURES)
+    a = thin.assess("semantic", 0.8)
+    assert a is not None and (a.probability, a.band, a.support) == (0.999, "medium", 40)
+    assert a.capped == "capped at medium: high precision was seen on only 40 similar answers"
+    assert thin.apply("semantic", 0.8) == 1.0  # the isotonic value itself is unchanged
+    solid = Calibration.fit([("semantic", 0.8, 1)] * 200 + [("semantic", 0.4, 0)] * MIN_FAILURES)
+    b = solid.assess("semantic", 0.8)
+    assert b is not None and (b.probability, b.band, b.capped) == (0.999, "high", None)
+    low = solid.assess("semantic", 0.4)
+    assert low is not None and (low.probability, low.band, low.capped) == (0.0, "low", None)
+    assert solid.assess("semantic", 0.1) is None  # below the fit: uncalibrated
+    assert solid.assess("agentic", 0.8) is None
+
+
+def test_mixed_block_band_follows_its_precision() -> None:
+    pts = [("semantic", 0.8, 1)] * 950 + [("semantic", 0.8, 0)] * 50 + [("semantic", 0.3, 0)] * 20
+    a = Calibration.fit(pts).assess("semantic", 0.8)
+    assert a is not None and (a.probability, a.band, a.capped) == (0.95, "medium", None)

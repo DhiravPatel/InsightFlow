@@ -1,6 +1,150 @@
 # Progress
 
-## Current state: Phase 18 (M28, calibration and confident-wrong) complete, awaiting review. The user commits.
+## Current state: Phase 20 (M30, semantic confident-wrong) complete, awaiting review. The user commits.
+
+Date: 2026-12-04. Same host. M29's code is committed (2fbee33). Its final calibration fit,
+test-double fix and docs are still uncommitted and go with this phase.
+- **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`
+  OK). No new dependencies, no new config.
+- **New:**
+  - `packs/{hrp,inv,sas}/errata.yaml`;
+  - the `PACK-ERRATA` lint check;
+  - `confident_wrong_cases` and `spec_errata` in the eval report.
+- **Behaviour changes:**
+  - grain words inside a metric name are ignored;
+  - a role-default metric pick lowers the confidence, with the reason "the metric was
+    inferred, not named exactly".
+
+### What Phase 20 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Case list (ACC-T06) | `eval/runner.py` (`out_of_fold`), `eval/report.py` (`_cw_table`), `eval/scoring.py` (`Score.fixture`) | The study names every confident-wrong answer with case, language, fixture, level, route, raw and calibrated score. |
+| Grain (GC-SAS-0093) | `understand/parser.py` (`_GRAIN_RX`) | The first grain word outside a metric's name, by position, sets the grain. "Daily active users trend monthly" was answered by day (198 periods). |
+| Role-default metric (GC-INV-0004/0005 Hinglish) | `understand/parser.py`, `api/ask.py` (`_confidence`) | A `persona_default` pick among several metrics multiplies metric confidence by 0.9; the confidence states that the metric was inferred. The reading itself is unchanged. |
+| Spec errata (EV-02) | `eval/corpus.py` (`apply_errata`), `packs/framework.py` (`errata`, lint), `packs/{hrp,inv,sas}/errata.yaml` | 5 cases that ask for a state metric "yesterday" but expect "as of now" are corrected. `golden.yaml` is untouched. A stale erratum fails loading and lint. Corrected scores carry a note, and the report lists them. |
+
+### Measured results (this machine, 2026-12-04)
+
+| Check | Result |
+|---|---|
+| ACC-T06 out of fold, pooled (`make eval-calibration`) | **0/11,230 (95% CI 0.00–0.03%)**; M29: 20. Agentic 0/1,910, semantic 0/9,320. 10,688 high-band answers, precision 100% (CI 99.96–100%). ECE 0.0001. |
+| The 20 M29 confident-wrong answers | 4 fixed in the engine (SAS-0093 en, every fixture); 8 corrected as spec errors (HRP-0044, SAS-0014, SAS-0078 on the fixtures where the value changed today); 8 still wrong (INV-0004/0005 Hinglish), now raw 0.727, calibrated 0.912, medium. |
+| Per variant (correct, L1–L8) | 42:tiny 3,032, 7:tiny 3,031, 1009:tiny 3,030, 42:small 3,033 of 3,170 (M29: 3,031 / 3,028 / 3,029 / 3,026). Semantic wrong answers in the pool: 46 (M29: 58). |
+| Eval `make eval` | EV-05 **no regressions** (the M29 waiver for GC-HRP-0038 still applies). LLM-off 95.5% (2,462/2,578, +1), route 96.7%, L6 93.0%, L7 100%, L8 100%. GC-SAS-0093 en locked into the baseline. |
+| Tests added | `tests/unit/eval/test_spec_errata.py` (5), `tests/integration/api/test_semantic_confidence.py` (1), `tests/unit/understand/test_parser.py` (+2; the grain test fails on the old parser), `tests/unit/eval/test_calibration_study.py` (+1). |
+| Python suite `make test-offline` | **1466 passed**, 0 failed, 3 errors (the pnpm store), 25 min 11 s (run alongside the study). |
+| Gates | ruff, format, `mypy --strict` (177 files) clean; contract OK; licences 92 allowed; `make doctor` PASS. TypeScript gates not run (pnpm store). |
+
+### Honesty notes
+
+- **0 is a development-set figure.** M30 fixed exactly the answers the M29 study listed. The
+  GA target (≤ 0.1%) is met on this corpus, which is not a held-out measurement. A new
+  corpus, or an adopter's private cases (`eval private`), is the real test.
+- **Errata change the yardstick, not the engine.** 8 of the 20 were removed by correcting
+  spec cases. ADR-064 item 4 asks for sign-off, and the corrections should go upstream.
+- **INV Hinglish "stock" is still answered as Stock value for a VP.** It is now flagged
+  medium with a reason, not fixed; the role default is the model's documented behaviour.
+- **Calibrated probabilities of exactly 1.0.** No high-band answer was wrong, so the
+  isotonic fit shows 1.0 for most semantic and agentic answers. That overclaims; smoothing
+  is the next step.
+
+### Known failures
+
+- **GC-HRP-0038 (en, Hinglish):** waived since M29 (ADR-063 item 6).
+- **3 release-dry-run tests error:** the damaged pnpm store.
+
+### Decisions awaiting sign-off
+
+- **ADR-064 item 4:** the spec errata, and sending them upstream.
+- **ADR-063 item 6:** the GC-HRP-0038 waiver.
+- **Earlier:** ADR-062 item 3; ADR-061 items 1 and 4; ADR-060 items 2 and 4; ADR-059 items
+  4 and 5; ADR-058 items 2, 4 and 6; ADR-057 items 3, 5 and 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 21:
+- calibration smoothing (no shown probability of 1.0; small blocks shrunk);
+- a held-out evaluation set;
+- follow-ups after document and agentic answers.
+
+## Phase 19 (complete): M29, agentic confidence
+
+Date: 2026-12-04. Same host. M28 is committed (fe9e68d).
+- **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`
+  OK). No new dependencies, no new config.
+- **Behaviour changes:**
+  - agentic confidence scores and reasons;
+  - why-change narratives may add a hidden-values or does-not-add-up caveat;
+  - policy-breach tables may hold rows with no member and a null `breach`;
+  - calibration files gain an optional `starts`.
+
+### What Phase 19 added
+
+| Area | Modules | What works |
+|---|---|---|
+| Hidden cells (OH-07) | `execute/coordinator.py` (`TabularResult.hidden`), `agent/templates.py`, `agent/decompose.py` | The executor reports each withheld (row, metric). Decompositions skip hidden members in both periods instead of reading them as zero; their change stays in the remainder, and the answer says how many are hidden. |
+| Reconciliation (ACC-M09) | `agent/decompose.py` (`unreconciled`, `rank`), `agent/templates.py` | Breakdowns that add up to the KPI change (within 5%) rank first, and the 80% early stop needs one. Otherwise the answer says the parts do not add up, with a limitation. |
+| Agentic score (ACC-M16) | `api/engines.py` (`agent_score`), `agent/core.py` (`Outcome.quality`, `checked_hidden`) | Raw score 0.8 × each factor that applied: no reconciliation 0.6, hidden members 0.8, forecast MAPE > 50% 0.85, match quality, assumptions, uncertified, partial, truncated, removed sentences. Each factor is a stated reason. |
+| Calibration gaps (IF-SYS-111-V02) | `confidence/calibration.py` (`starts`) | A score between two fitted blocks takes the lower block. Before, it took the upper one, so a penalised agentic plan calibrated like a clean one. Older files are unchanged. |
+| Unattributed rows (IF-SYS-107-V04) | `agent/templates.py` (`policy_breach`) | Rows with no member recorded keep their values and the threshold in the table, with a null breach flag. They are reported as "Not attributed" with traced numbers and a limitation, never as a person who breached. |
+| Per-route ACC-T06 | `eval/runner.py`, `eval/report.py` | The study reports answered, wrong, calibrated, high-band and confident-wrong per route family, with Wilson intervals. |
+
+### Measured results (this machine)
+
+| Check | Result |
+|---|---|
+| ACC-T06 out of fold, pooled (`make eval-calibration`, 2026-12-04) | **20/11,230 (0.18%, 95% CI 0.11–0.27%)**, down from 28 (0.25%) in M28. Release target met; GA (≤ 0.1%) not met. High-band precision **99.8% (CI 99.7–99.9%)**; ECE out of fold 0.0001; 11,230/11,230 calibrated. |
+| ACC-T06 by route | agentic **0/1,910** (CI 0.00–0.20%; 18 wrong, all scored 0.384 and calibrated to 0.0); semantic 20/9,320 (CI 0.14–0.33%). |
+| Agentic calibration | 8 blocks (M28: 1). Shipped file regenerated (`builtin_calibration.json`, version iso-4794407ad6). |
+| Per variant (correct, L1–L8) | 42:tiny 3,031, 7:tiny 3,028, 1009:tiny 3,029, 42:small 3,026 of 3,170. |
+| Eval `make eval` (2026-12-03) | EV-05 **no regressions** (one waiver, below). LLM-off 95.5%, route 96.7%, L6 93.0% (292/314), L7 100%, L8 100%; same as M28. GC-HRP-0022 newly passes (locked into the baseline). |
+| Tests added | `tests/integration/agent/test_agentic_confidence.py` (4), `tests/unit/agent/test_agent_math.py` (+2), `tests/unit/confidence/test_calibration.py` (+3, one property test), `tests/unit/eval/test_calibration_study.py` (+1), `tests/integration/execute/test_executor.py` (hidden cells). The retail-calendar test double gained `hidden = ()` (assertions unchanged). |
+| Python suite `make test-offline` | **1457 passed**, 0 failed, 3 errors (the pnpm store), 13 min 27 s. |
+| Gates | ruff, format, `mypy --strict` (177 files) clean; contract OK; licences 92 allowed; `make doctor` PASS. TypeScript gates not run (pnpm store). |
+
+### Honesty notes
+
+- **Found by the study, not planned:**
+  - the hidden-zero defect (HRP exits named "Customer Support +5" while exits fell by 1);
+  - the round-up in calibration lookup (it would have cancelled every agentic penalty
+    whenever calibration is on);
+  - the "None" captain in GC-RST-0157 on 42:small, the last 2 agentic confident-wrong
+    answers. A first fix for it dropped the rows and broke the case on 7:tiny and
+    1009:tiny (no threshold column left); the rows are now kept with a null breach flag.
+- **The factor values are heuristic** and were not tuned on the corpus. Every agentic block
+  above 0.384 was 100% correct here, so only "hidden members + no reconciliation" separated
+  wrong answers from right ones. Small blocks (3, 12, 13 answers) calibrate to 1.0.
+- **Uncalibrated (the default), more correct answers now show the low band.** In the
+  primary run, 8 correct answers (GC-ECM-0104, ECM-0112, RST-0142, SAS-0096, en and Hinglish)
+  score 0.48 because their breakdown does not add up. For repeat purchase rate by device
+  (ECM-0104) that is structural: one customer falls under several devices, so the gap is 14×
+  the change. The caveat is accurate, but the member ranking was right.
+- **Development set:** the corpus was used to find these defects.
+
+### Known failures
+
+- **GC-HRP-0038 (en, Hinglish) no longer passes; it is waived in
+  `tests/golden/eval_waivers.txt` (ADR-063 item 6).** It passed before only because the
+  agent named drivers built from hidden attrition cells. It still counts as a failure in
+  ACC-T03.
+- **3 release-dry-run tests error:** the damaged pnpm store, as in Phase 18.
+
+### Decisions awaiting sign-off
+
+- **ADR-063 item 6:** keep the GC-HRP-0038 waiver, or score why-change only on members the
+  principal may see.
+- **Earlier:** ADR-062 item 3; ADR-061 items 1 and 4; ADR-060 items 2 and 4; ADR-059 items
+  4 and 5; ADR-058 items 2, 4 and 6; ADR-057 items 3, 5 and 6.
+
+### Next step
+
+Repair the pnpm store and run the TypeScript gates. Candidates for Phase 20:
+- the 20 semantic confident-wrong answers (the GA target);
+- smoothing for small calibration blocks;
+- the NL dashboard / peer contract additions (ADR-056).
+
+## Phase 18 (complete): M28, calibration and confident-wrong
 
 Date: 2026-12-02. Same host. M26 and M27 are committed (ce9e7e2).
 - **Unchanged:** the response schema, IR schema and sidecar OpenAPI (`make contract-check`

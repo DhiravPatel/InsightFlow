@@ -2427,4 +2427,105 @@ was changed. Measured results are in `docs/PROGRESS.md`.
      GC-HRP-0022 (exits) newly passes and is locked into the baseline.
    - **Sign-off asked:** keep the waiver, or score why-change against only the members the
      principal may see.
-7. **Measured:** see item 8 (filled from `make eval-calibration`).
+7. **Measured (`make eval-calibration`, 2026-12-04; `make eval` 2026-12-03):**
+   - **ACC-T06 out of fold:** 20/11,230 (0.18%, 95% CI 0.11–0.27%), against 28 (0.25%) in
+     M28. Release target (≤ 0.5%) met; GA (≤ 0.1%) not met. High-band precision 99.8%
+     (CI 99.7–99.9%); ECE out of fold 0.0001; all 11,230 answers calibrated.
+   - **Agentic route:** 0 confident-wrong of 1,910 (CI 0.00–0.20%); M28 did not report
+     per route. All 18 wrong agentic answers score 0.384 and calibrate to 0.0 (low band).
+     The fit has 8 blocks instead of 1. The remaining 20 confident-wrong answers are all
+     semantic.
+   - **Primary run unchanged:** LLM-off 95.5%, L6 93.0% (292/314), L7 100%, L8 100%, route
+     96.7%; EV-05 no regressions with item 6's waiver.
+   - **Limits:** every agentic block above 0.384 is 100% correct in the corpus, so the
+     other factors (uncertified, assumptions, reconciliation alone, forecast error) did
+     not predict a wrong answer here; small blocks (3, 12, 13 answers) calibrate to 1.0.
+     Uncalibrated (the default), a correct breakdown of a distinct-count rate (e.g. repeat
+     purchase rate by device), whose members overlap and cannot add up, now shows the low
+     band with a stated reason.
+
+## ADR-064 — Semantic confident-wrong answers (M30)
+
+**Status:** accepted. Item 4 needs sign-off.
+
+1. **The study names every confident-wrong answer.** `out_of_fold` returns
+   `confident_wrong_cases` (case, language, fixture, level, route, raw and calibrated score),
+   and the report prints them as a table. Scores carry the fixture (`SEED:SIZE`) they ran on.
+   Before, only the count was reported, so the 20 M29 cases could not be acted on.
+2. **A grain word inside a metric name does not set the grain (GC-SAS-0093).** "Daily active
+   users trend monthly this financial year" was answered by day (198 periods): the grain scan
+   took the first word of a fixed list ("daily") anywhere in the text. It now takes the first
+   grain word, by position, outside a metric's name. The trend cue already ignored metric
+   names. 4 of the 20 confident-wrong answers (en, every fixture).
+3. **A role default among several metrics lowers the metric confidence (GC-INV-0004/0005
+   Hinglish).** "stock" fits stock_on_hand_qty and stock_value; for a VP the model's
+   `persona_default` picks stock_value, while the case means units. The pick was stated as an
+   assumption but scored like an answer that named its metric (0.807, calibrated 0.998). It
+   now multiplies `metric_confidence` by 0.9, like a spelling correction, and the semantic
+   confidence gives the reason "the metric was inferred, not named exactly". The reading is
+   not changed: it is the model's documented default and may be what the asker meant. 8 of
+   the 20 answers (Hinglish, every fixture).
+4. **Errata for self-contradictory spec cases (needs sign-off).**
+   - **Problem:** 5 spec cases (GC-HRP-0044, GC-INV-0013, GC-INV-0074, GC-SAS-0014,
+     GC-SAS-0078) ask for a state metric "yesterday" / "kal", but their expected IR reads it
+     "as of now". The engine answers as of yesterday. The cases passed only on fixtures where
+     the value did not change today; on others they were confident-wrong (8 of the 20).
+   - **Choice:** the question's explicit time wins. `packs/<id>/errata.yaml` corrects the
+     expected field, naming the spec value it replaces and the reason. `golden.yaml` stays as
+     extracted (the drift check is unchanged). Loading fails if an erratum no longer matches
+     its spec case, `pack lint` reports it (PACK-ERRATA), every corrected score carries a note,
+     and the report lists the corrected cases.
+   - **Rejected:** answering "as of now" when asked about yesterday (wrong for the user);
+     editing `golden.yaml` (breaks the extraction drift check and hides the change).
+   - **Sign-off asked:** whether these corrections should go upstream into the spec.
+5. **Measured (`make eval-calibration` and `make eval`, 2026-12-04):**
+   - **ACC-T06 out of fold:** 0/11,230 (95% CI 0.00–0.03%), down from 20 in M29; agentic
+     0/1,910, semantic 0/9,320. High-band answers 10,688, all correct (precision CI
+     99.96–100%). ECE out of fold 0.0001.
+   - **Where the 20 went:** 4 fixed in the engine (item 2), 8 corrected as spec errors
+     (item 4), 8 still wrong but now raw 0.727, calibrated 0.912, medium band (item 3).
+   - **Primary run:** LLM-off 95.5% (2,462/2,578, +1: GC-SAS-0093 en), route 96.7%, L6 93.0%,
+     L7 100%, L8 100%. EV-05 no regressions; GC-SAS-0093 en locked into the baseline.
+     Semantic wrong answers across the pool: 46 (M29: 58).
+   - **Limits:**
+     - **A development-set result:** the defects fixed are exactly the ones this study
+       found. The GA target (≤ 0.1%) is met on this corpus; that is not a held-out
+       measurement.
+     - **Overclaiming display:** the semantic blocks at 0.807 and 0.85 and most agentic
+       blocks now calibrate to exactly 1.0 (no wrong answer seen), so the shown
+       probability overclaims.
+     - **INV Hinglish still wrong:** "stock" is still read as Stock value for a VP; it is
+       flagged medium, not fixed.
+
+## ADR-065 — Evidence-gated "high" and no shown certainty (M31)
+
+**Status:** accepted.
+
+1. **Problem.** After M30, most answers calibrated to exactly 1.0. Isotonic blocks with no
+   wrong answer have a mean of 1.0, and the answer showed `score: 1.0`. Small blocks (3, 12
+   or 13 agentic answers, all correct) also reached "high" on almost no evidence. XI.3
+   defines "high" as "≥ 97% historical precision for similar cases"; a block of 3 has not
+   shown that, and no sample shows 100%.
+2. **Rejected: changing the estimator.** Both alternatives were measured on held-out
+   synthetic data (2,000 points, truth = score²) and both break the spec's ECE acceptance
+   (≤ 0.03, IF-SYS-111-V02), while the plain isotonic mean gives 0.021–0.025:
+   - **95% Wilson lower bound per block, re-pooled:** held-out ECE 0.096.
+   - **Empirical-Bayes shrinkage toward the route's precision:** held-out ECE 0.056–0.104
+     (prior weight 2–20). It flattens a curve whose precision really varies with the score.
+
+   The probability stays the isotonic block mean, as the spec says.
+3. **Chosen: the band needs evidence, and the display never claims certainty.**
+   - **"high" needs evidence.** `Calibration.assess` gives "high" only when the calibration
+     block's 95% Wilson lower bound is ≥ 0.97. An all-correct block needs about 125
+     answers. Otherwise the answer is capped at medium, with the reason "capped at medium:
+     high precision was seen on only N similar answers". Medium and low are unchanged.
+   - **The shown probability is never 1.0.** It is floored to 3 decimals and capped at
+     0.999. Bands are read from the shown value.
+   - **One function for every route.** `api/engines.py` `calibrated_confidence` serves the
+     semantic, agentic and document routes. Agentic and document answers now also say
+     "calibrated (version, source) from raw score X", as semantic answers already did.
+   - **Old files need no change.** Every block already stores its count, so installed and
+     shipped files work as they are.
+   - **The study measures what answers report.** `out_of_fold` reads bands from `assess`
+     and counts `capped_for_evidence`.
+4. **Measured:** see item 5 (filled from `make eval-calibration`).

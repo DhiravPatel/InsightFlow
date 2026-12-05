@@ -7,6 +7,8 @@ A pack directory holds:
   eval principals and value-frequency queries for ``{value:dim#k}`` substitution;
 * ``model.yaml`` - the semantic-model template written against the reference tables;
 * ``golden.yaml`` - golden cases extracted from Part XVII (``scripts/extract_golden.py``);
+* ``errata.yaml`` (optional) - corrections to spec cases that contradict themselves, each with
+  the spec value it replaces and a reason (ADR-064); ``golden.yaml`` is never edited by hand;
 * ``generate.py`` - the seeded fixture generator returning a :class:`Dataset`;
 * ``reference.py`` - a pure-Python reference that computes golden metric expectations from
   the generated rows (an oracle independent of the SQL compiler).
@@ -340,6 +342,17 @@ class Pack:
         out: dict[str, dict[str, str]] = doc.get("phrasings", {})
         return out
 
+    def errata(self) -> list[dict[str, Any]]:
+        """Corrections to spec golden cases that contradict themselves (ADR-064), kept apart
+        from the spec-extracted golden.yaml, each with the spec value it replaces and why."""
+        path = self.path / "errata.yaml"
+        if not path.is_file():
+            return []
+        out: list[dict[str, Any]] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(
+            "errata", []
+        )
+        return out
+
     def conversations(self) -> list[dict[str, Any]]:
         """IF-SYS-030: multi-turn follow-up cases written for this repo (conversations.yaml)."""
         path = self.path / "conversations.yaml"
@@ -458,6 +471,13 @@ def lint_pack(pack: Pack, ds: Dataset | None = None, catalog: Any = None) -> lis
         for mid in c.get("expected", {}).get("metrics", []):
             if mid not in known:
                 err("PACK-CASES", f"{c['id']} references unknown metric {mid!r}")
+    if pack.errata():  # ADR-064: every erratum must still match the spec case it corrects
+        from insightflow.eval.corpus import Case, ErratumError, apply_errata
+
+        try:
+            apply_errata([Case.from_yaml(c) for c in pack.cases], pack.errata())
+        except (ErratumError, KeyError) as exc:
+            err("PACK-ERRATA", str(exc))
     cards_path = pack.path / "cards.yaml"
     if cards_path.is_file():  # Part XVI cards: the model must speak the cards' vocabulary
         cards = yaml.safe_load(cards_path.read_text(encoding="utf-8"))

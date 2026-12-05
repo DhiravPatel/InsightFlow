@@ -5,7 +5,7 @@ call routing to cache → verified query → semantic metric → constrained tex
 RAG → bounded agentic planner, sharing one semantic layer, IR, policy engine, evidence model
 and chart compiler.
 
-**Status: Phase 18 (M28: calibrated confidence — "high" measured to mean high).**
+**Status: Phase 20 (M30: semantic confident-wrong — every high-confidence answer in the corpus checked).**
 `client.ask(question, user_context)` answers English, Hinglish and Hindi questions over
 certified metrics with no model: normalizer → Tier 0 parser → value index → verified queries →
 router (R1–R13) → policy-scoped compile → execution → verification → evidence bundle → persona
@@ -31,6 +31,21 @@ Phase 4 adds:
   They draft IR only: closed schema, values grounded through the value index, at most two
   repair rounds. Table questions compile to uncertified, policy-scoped SQL. With
   `models.default_provider: none` (the default) nothing here needs a model.
+
+Phase 20 works through every answer the corpus found wrong at high confidence. "Daily active
+users trend monthly" is now monthly (the "daily" in the metric's name no longer sets the
+grain); a word several metrics share, resolved by the asker's role, now lowers confidence with
+a stated reason; and 5 spec cases that ask about "yesterday" but expect "as of now" are
+corrected in reviewable errata files instead of being edited. Out of fold, no answer in the
+corpus was wrong with a high band (0 of 11,230; 95% CI 0.00–0.03%). These are the cases the
+study itself surfaced, so it is a development-set figure, not a held-out one.
+
+Phase 19 makes the agent's confidence come from its own checks. A "why did X change?" answer
+no longer reads a value hidden for privacy as zero, prefers a breakdown whose parts add up to
+the change, and says so in the answer, with a lower score, when none does. A policy-breach
+answer no longer names rows with no person recorded as a person. Out of fold, no agentic
+answer was wrong with a high band (0 of 1,910), and confident-wrong overall fell to 0.18%
+(20 of 11,230; 95% CI 0.11–0.27%).
 
 Phase 18 measures what "high confidence" is worth. On 11,230 golden-corpus answers, pooled
 over four fixture variants and evaluated out of fold, 0.25% were wrong with a high band (95% CI

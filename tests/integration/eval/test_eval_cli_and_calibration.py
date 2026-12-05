@@ -47,7 +47,8 @@ def test_eval_cli_report_and_regression_guard(
 
 
 def test_calibration_install_persists_and_requires_governance(app: Any, tmp_path: Path) -> None:
-    cal = Calibration.fit([("semantic", 0.765, 1)] * 40 + [("semantic", 0.5, 0)] * 40)
+    # 200 correct answers: enough evidence for "high" (ADR-065; 40 would be capped at medium).
+    cal = Calibration.fit([("semantic", 0.765, 1)] * 200 + [("semantic", 0.5, 0)] * 40)
     with pytest.raises(AuthError):
         app.client.install_calibration(app.ceo, cal, source="test")
     version = app.client.install_calibration(app.gov, cal, source="test")

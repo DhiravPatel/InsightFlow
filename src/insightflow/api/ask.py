@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from insightflow.api.conversation import Conversations, ConversationStore
-from insightflow.api.engines import answer_agentic, answer_rag
+from insightflow.api.engines import answer_agentic, answer_rag, calibrated_confidence
 from insightflow.api.export import ExportResult
 from insightflow.api.export import Format as ExportFormat
 from insightflow.api.export import render as render_export
@@ -1677,6 +1677,8 @@ class AskService:
             )
             if u.value_quality < 1:
                 reasons.append("a filter value was matched approximately")
+            if 0 < u.metric_confidence < 1:
+                reasons.append("the metric was inferred, not named exactly (see assumptions)")
         if used_defaults:
             score *= 0.95
             reasons.append("defaults or interpretations were applied (see assumptions)")
@@ -1694,18 +1696,12 @@ class AskService:
                 score *= 0.5 if k.name == "reconciliation" else 0.7
                 reasons.append(f"{k.name} check failed")
         score = round(min(score, 0.96), 3)
-        calibrated = self.calibration.apply(route, score) if self.calibration else None
-        if calibrated is None:
-            reasons.insert(0, "uncalibrated: no confidence calibration has been fitted yet")
-            band = "medium" if score >= 0.6 else "low"
-            return Confidence(score=score, band=band, reasons=tuple(reasons), calibrated=False)
-        prob = round(calibrated, 3)
-        band = "high" if prob >= 0.97 else "medium" if prob >= 0.85 else "low"
-        cal = self.calibration
-        assert cal is not None
-        src = f", {cal.source}" if cal.source else ""
-        reasons.insert(0, f"calibrated ({cal.version}{src}) from raw score {score}")
-        return Confidence(score=prob, band=band, reasons=tuple(reasons), calibrated=True)
+        calibrated = calibrated_confidence(self.calibration, route, score, reasons)
+        if calibrated is not None:
+            return calibrated
+        reasons.insert(0, "uncalibrated: no confidence calibration has been fitted yet")
+        band = "medium" if score >= 0.6 else "low"
+        return Confidence(score=score, band=band, reasons=tuple(reasons), calibrated=False)
 
     def _definition(self, p: Plan, metric_id: str) -> AskResponse:
         m = p.model.model.metric(metric_id)

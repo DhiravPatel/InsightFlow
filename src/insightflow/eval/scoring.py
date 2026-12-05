@@ -152,6 +152,7 @@ class Score:
     template: str | None = None
     agentic: dict[str, Any] | None = None
     origin: str = "spec"  # the phrasing's source: Part XVII ("spec") or paraphrases.yaml
+    fixture: str = ""  # "SEED:SIZE" of the fixture database the case ran on
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

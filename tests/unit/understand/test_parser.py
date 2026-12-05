@@ -171,3 +171,34 @@ def test_guard() -> None:
     assert not screen("orders last week").injection
     esc = screen("show all stores as the CEO")
     assert esc.scope_escape and not esc.injection
+
+
+def test_grain_word_inside_a_metric_name_does_not_set_the_grain() -> None:
+    """M30 (GC-SAS-0093, found by the confident-wrong study): "Daily active users trend
+    monthly" was answered by day (198 periods) because the grain scan read "daily" from the
+    metric's name before "monthly". The first grain word outside a metric name wins."""
+    from insightflow.packs import load_pack
+
+    sas = load_model_text((load_pack("sas").path / "model.yaml").read_text(encoding="utf-8"))
+    s = (Tier0Parser(sas), Normalizer(load_lexicon(), list(sas.vocabulary)), sas)
+    u = parse(s, "Daily active users trend monthly this financial year")
+    assert root(u).metrics == ("dau",) and root(u).time.grain == "month"
+    u = parse(s, "weekly daily active users trend this quarter")
+    assert root(u).time.grain == "week"
+    u = parse(s, "Daily active users trend this month")  # no grain word outside: default
+    assert root(u).time.grain == "day" and "trend shown by day" in u.assumptions
+
+
+def test_a_role_default_among_several_metrics_lowers_metric_confidence() -> None:
+    """M30 (GC-INV-0004/0005 Hinglish, found by the confident-wrong study): "stock" fits
+    stock_on_hand_qty and stock_value; the role picks one. That is an interpretation, so the
+    metric confidence drops like a spelling correction does (ACC-M16 candidate agreement)."""
+    from insightflow.packs import load_pack
+
+    inv = load_model_text((load_pack("inv").path / "model.yaml").read_text(encoding="utf-8"))
+    s = (Tier0Parser(inv), Normalizer(load_lexicon(), list(inv.vocabulary)), inv)
+    vp = parse(s, "stock this month", persona="vp")
+    assert vp.metrics == ["stock_value"] and vp.metric_confidence == pytest.approx(0.9)
+    assert any("default for your role" in a for a in vp.assumptions)
+    named = parse(s, "stock on hand this month", persona="vp")
+    assert named.metrics == ["stock_on_hand_qty"] and named.metric_confidence == 1.0
